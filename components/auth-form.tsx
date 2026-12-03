@@ -1,11 +1,11 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { authClient } from "@/lib/auth-client"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { authClient } from "@/lib/auth-client";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -13,24 +13,27 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { redirect } from "next/navigation";
 
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
-  const router = useRouter()
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
-  const isSignup = mode === "signup"
+  const { data: session } = authClient.useSession();
+  if (session) redirect("/dashboard");
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const isSignup = mode === "signup";
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError(null)
-    setPending(true)
+    event.preventDefault();
+    setError(null);
+    setPending(true);
 
-    const form = new FormData(event.currentTarget)
-    const email = String(form.get("email"))
-    const password = String(form.get("password"))
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email"));
+    const password = String(form.get("password"));
 
     const { error } = isSignup
       ? await authClient.signUp.email({
@@ -39,23 +42,25 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           password,
           phone: String(form.get("phone")),
         })
-      : await authClient.signIn.email({ email, password })
+      : await authClient.signIn.email({ email, password });
 
     if (error) {
-      setError(error.message ?? "Something went wrong")
-      setPending(false)
-      return
+      setError(error.message ?? "Something went wrong");
+      setPending(false);
+      return;
     }
 
-    router.push("/dashboard")
-    router.refresh()
+    router.push("/dashboard");
+    router.refresh();
   }
 
   return (
     <main className="flex min-h-svh items-center justify-center p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>{isSignup ? "Create an account" : "Welcome back"}</CardTitle>
+          <CardTitle>
+            {isSignup ? "Create an account" : "Welcome back"}
+          </CardTitle>
           <CardDescription>
             {isSignup
               ? "Enter your details to create your account."
@@ -67,12 +72,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             {isSignup && (
               <div className="grid gap-2">
                 <Label htmlFor="name">Name</Label>
-                <Input
-                  id="name"
-                  name="name"
-                  autoComplete="name"
-                  required
-                />
+                <Input id="name" name="name" autoComplete="name" required />
               </div>
             )}
             {isSignup && (
@@ -117,7 +117,12 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </form>
         </CardContent>
         <CardFooter className="flex-col gap-3">
-          <Button type="submit" form="auth-form" className="w-full" disabled={pending}>
+          <Button
+            type="submit"
+            form="auth-form"
+            className="w-full"
+            disabled={pending}
+          >
             {pending ? "Please wait…" : isSignup ? "Sign up" : "Log in"}
           </Button>
           <p className="text-sm text-muted-foreground">
@@ -132,5 +137,5 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </CardFooter>
       </Card>
     </main>
-  )
+  );
 }
