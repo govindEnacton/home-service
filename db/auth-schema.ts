@@ -1,5 +1,7 @@
 import { relations } from "drizzle-orm";
-import { pgTable, text, timestamp, boolean, index, uuid } from "drizzle-orm/pg-core";
+import { pgEnum, pgTable, text, timestamp, boolean, index, unique, uuid } from "drizzle-orm/pg-core";
+
+export const userRole = pgEnum("user_role", ["customer", "provider"]);
 
 export const user = pgTable("user", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -7,13 +9,14 @@ export const user = pgTable("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
-  phone: text("phone").notNull(),
+  phone: text("phone"),
+  role: userRole("role").default("customer").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
-});
+}, (table) => [unique("user_id_role_unique").on(table.id, table.role)]);
 
 export const session = pgTable(
   "session",

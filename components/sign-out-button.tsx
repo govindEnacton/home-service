@@ -12,12 +12,12 @@ export function SignOutButton() {
   async function signOut() {
     setPending(true)
     await authClient.signOut()
-    router.push("/login")
+    router.replace("/login")
     router.refresh()
   }
 
   return (
-    <Button variant="destructive" onClick={signOut} disabled={pending}>
+    <Button type="button" variant="destructive" onClick={signOut} disabled={pending}>
       {pending ? "Signing out…" : "Sign out"}
     </Button>
   )
