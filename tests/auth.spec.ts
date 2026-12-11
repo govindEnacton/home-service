@@ -31,8 +31,20 @@ for (const role of ["customer", "provider"] as const) {
       }
     }
 
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+
+    for (const path of Object.values(authRoutes).flatMap((routes) => Object.values(routes))) {
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/dashboard$/);
+    }
+
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(new RegExp(`${login}$`));
-    await expect(page.getByRole("link", { name: "Create an account" })).toHaveAttribute("href", signup);
+    const signupLink = page.getByRole("link", { name: "Create an account" });
+    await expect(signupLink).toHaveAttribute("href", signup);
+    await signupLink.click();
+    await expect(page).toHaveURL(new RegExp(`${signup}$`));
+    await expect(page.getByRole("heading", { name: `Create a ${role} account` })).toBeVisible();
   });
 }

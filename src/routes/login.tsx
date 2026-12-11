@@ -1,4 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AuthForm } from "../auth-form";
+import { redirectSignedIn } from "../auth.functions";
 
-export const Route = createFileRoute("/login")({ component: () => <AuthForm role="customer" /> });
+export const Route = createFileRoute("/login")({
+  beforeLoad: () => redirectSignedIn(),
+  component: () => <AuthForm role="customer" />,
+});
