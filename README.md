@@ -7,7 +7,9 @@ TanStack Start app for customers requesting home services, providers managing of
 1. Install dependencies with `bun install`.
 2. Set `DATABASE_URL` to your development PostgreSQL or Neon connection string, `BETTER_AUTH_SECRET` to a strong generated secret, and `BETTER_AUTH_URL` to `http://localhost:3000` in `.env`.
 3. Run `bun run db:migrate`, then `bun run dev`.
-4. Register a fresh account for the admin. Before creating a customer or provider profile, run `bun run db:admin admin@example.com` with that account's email. This creates its admin profile. Then sign back in as the admin.
+4. Register a fresh account for the admin. Before creating a customer or provider profile, run `bun run db:admin admin@example.com` with that account's email. This creates its admin profile. Then sign in at `/admin/login`.
+
+Customers sign in at `/login` and register at `/signup`. Providers sign in at `/provider/login` and register at `/provider/signup`.
 
 ## V1 workflow
 

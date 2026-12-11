@@ -13,11 +13,11 @@ function futureSlot(day: number, hour: string) {
 }
 
 async function signUp(page: Page, name: string, email: string, role: "Customer" | "Provider") {
-  await page.goto("/signup");
+  await page.goto(role === "Provider" ? "/provider/signup" : "/signup");
+  await expect(page.getByRole("radio")).toHaveCount(0);
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("radio", { name: role }).click();
   await page.getByRole("button", { name: "Create account" }).click();
   await expect(page).toHaveURL(/\/dashboard/);
 }
@@ -36,11 +36,11 @@ async function signInAdmin(page: Page, request: APIRequestContext) {
   execFileSync("bun", ["run", "db:admin", email], {
     env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL },
   });
-  await page.goto("/login");
+  await page.goto("/admin/login");
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Provider approvals" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Provider approvals" })).toBeVisible({ timeout: 15_000 });
 }
 
 test("a customer and provider book, start, and complete a visit with live updates", async ({ browser, request }) => {

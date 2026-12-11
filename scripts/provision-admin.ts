@@ -19,7 +19,7 @@ try {
     await transaction.update(user).set({ role: "admin" }).where(eq(user.id, account.id));
     await transaction.insert(adminProfile).values({ userId: account.id });
   });
-  console.info("Admin account is ready. Sign in again to refresh the session.");
+  console.info("Admin account is ready. Sign in at /admin/login.");
 } finally {
   await db.$client.end();
 }

@@ -12,6 +12,7 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { authClient } from "@/lib/auth-client";
+import { authRoutes } from "@/lib/auth-routes";
 import { getWorkspace, markInboxRead, removeOffering, reviewCategory, reviewProvider, saveAvailability, saveProfile, submitOffering, submitRequest, suggestCategory } from "../workspace.functions";
 import { ActionForm, formValue } from "../action-form";
 import { formatTime, RequestList } from "../request-list";
@@ -83,7 +84,7 @@ function Dashboard() {
               try {
                 const result = await authClient.signOut();
                 if (result.error) throw new Error();
-                await navigate({ to: "/login" });
+                await navigate({ to: authRoutes[workspace.role].login });
               } catch {
                 setSignOutError(true);
               } finally {

@@ -1,8 +1,10 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { userRole } from "@/db/auth-schema";
+import { user, userRole } from "@/db/auth-schema";
+import { authRoutes, loginRoleHeader } from "./auth-routes";
 
 export const auth = betterAuth({
   database: drizzleAdapter(db, {
@@ -19,6 +21,20 @@ export const auth = betterAuth({
     },
   },
   databaseHooks: {
+    session: {
+      create: {
+        before: async (session, context) => {
+          if (context?.path !== "/sign-in/email") return;
+          const role = context.headers?.get(loginRoleHeader);
+          if (!role) return;
+
+          const [account] = await db.select({ role: user.role }).from(user).where(eq(user.id, session.userId));
+          if (account && account.role !== role) {
+            throw new APIError("FORBIDDEN", { message: `Use ${authRoutes[account.role].login} to sign in to your ${account.role} account.` });
+          }
+        },
+      },
+    },
     user: {
       create: {
         before: async (user) => {

@@ -12,8 +12,12 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as PageRouteImport } from './routes/page'
 import { Route as SignupRouteImport } from './routes/signup'
+import { Route as AdminLoginRouteImport } from './routes/admin/login'
 import { Route as ApiUpdatesRouteImport } from './routes/api/updates'
+import { Route as ProviderLoginRouteImport } from './routes/provider/login'
+import { Route as ProviderSignupRouteImport } from './routes/provider/signup'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -31,14 +35,34 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PageRoute = PageRouteImport.update({
+  id: '/page',
+  path: '/page',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupRoute = SignupRouteImport.update({
   id: '/signup',
   path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminLoginRoute = AdminLoginRouteImport.update({
+  id: '/admin/login',
+  path: '/admin/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiUpdatesRoute = ApiUpdatesRouteImport.update({
   id: '/api/updates',
   path: '/api/updates',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProviderLoginRoute = ProviderLoginRouteImport.update({
+  id: '/provider/login',
+  path: '/provider/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProviderSignupRoute = ProviderSignupRouteImport.update({
+  id: '/provider/signup',
+  path: '/provider/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
@@ -51,16 +75,24 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
+  '/page': typeof PageRoute
   '/signup': typeof SignupRoute
+  '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/provider/login': typeof ProviderLoginRoute
+  '/provider/signup': typeof ProviderSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
+  '/page': typeof PageRoute
   '/signup': typeof SignupRoute
+  '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/provider/login': typeof ProviderLoginRoute
+  '/provider/signup': typeof ProviderSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesById {
@@ -68,23 +100,50 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
+  '/page': typeof PageRoute
   '/signup': typeof SignupRoute
+  '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/provider/login': typeof ProviderLoginRoute
+  '/provider/signup': typeof ProviderSignupRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/dashboard' | '/login' | '/signup' | '/api/updates' | '/api/auth/$'
+    | '/'
+    | '/dashboard'
+    | '/login'
+    | '/page'
+    | '/signup'
+    | '/admin/login'
+    | '/api/updates'
+    | '/provider/login'
+    | '/provider/signup'
+    | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dashboard' | '/login' | '/signup' | '/api/updates' | '/api/auth/$'
+  to:
+    | '/'
+    | '/dashboard'
+    | '/login'
+    | '/page'
+    | '/signup'
+    | '/admin/login'
+    | '/api/updates'
+    | '/provider/login'
+    | '/provider/signup'
+    | '/api/auth/$'
   id:
     | '__root__'
     | '/'
     | '/dashboard'
     | '/login'
+    | '/page'
     | '/signup'
+    | '/admin/login'
     | '/api/updates'
+    | '/provider/login'
+    | '/provider/signup'
     | '/api/auth/$'
   fileRoutesById: FileRoutesById
 }
@@ -92,8 +151,12 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
+  PageRoute: typeof PageRoute
   SignupRoute: typeof SignupRoute
+  AdminLoginRoute: typeof AdminLoginRoute
   ApiUpdatesRoute: typeof ApiUpdatesRoute
+  ProviderLoginRoute: typeof ProviderLoginRoute
+  ProviderSignupRoute: typeof ProviderSignupRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -120,6 +183,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/page': {
+      id: '/page'
+      path: '/page'
+      fullPath: '/page'
+      preLoaderRoute: typeof PageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup': {
       id: '/signup'
       path: '/signup'
@@ -127,11 +197,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/login': {
+      id: '/admin/login'
+      path: '/admin/login'
+      fullPath: '/admin/login'
+      preLoaderRoute: typeof AdminLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/updates': {
       id: '/api/updates'
       path: '/api/updates'
       fullPath: '/api/updates'
       preLoaderRoute: typeof ApiUpdatesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/provider/login': {
+      id: '/provider/login'
+      path: '/provider/login'
+      fullPath: '/provider/login'
+      preLoaderRoute: typeof ProviderLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/provider/signup': {
+      id: '/provider/signup'
+      path: '/provider/signup'
+      fullPath: '/provider/signup'
+      preLoaderRoute: typeof ProviderSignupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/auth/$': {
@@ -148,8 +239,12 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
+  PageRoute: PageRoute,
   SignupRoute: SignupRoute,
+  AdminLoginRoute: AdminLoginRoute,
   ApiUpdatesRoute: ApiUpdatesRoute,
+  ProviderLoginRoute: ProviderLoginRoute,
+  ProviderSignupRoute: ProviderSignupRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport
