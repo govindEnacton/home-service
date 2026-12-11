@@ -1,0 +1,272 @@
+import { createServerFn } from "@tanstack/react-start";
+import { getRequestHeaders } from "@tanstack/react-start/server";
+import { redirect } from "@tanstack/react-router";
+import { and, asc, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { adminProfile, categorySuggestion, customerProfile, notification, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
+import { auth } from "@/lib/auth";
+import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
+
+const text = (max: number) => z.string().trim().min(1).max(max);
+const postalCode = z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9 -]{1,10}[A-Z0-9]$/, "Enter a valid postal code.");
+const uuid = z.uuid();
+
+async function requireUser(role?: "customer" | "provider" | "admin") {
+  const session = await auth.api.getSession({ headers: getRequestHeaders() });
+  if (!session) throw redirect({ to: "/login" });
+  if (role && session.user.role !== role) throw new Response("Forbidden", { status: 403 });
+  if (session.user.role === "admin") {
+    const [profile] = await db.select({ userId: adminProfile.userId }).from(adminProfile).where(eq(adminProfile.userId, session.user.id));
+    if (!profile) throw new Response("Forbidden", { status: 403 });
+  }
+  return session.user;
+}
+
+function discoverableOfferings(database: Pick<typeof db, "select">, serviceId: string, postal: string, providerId?: string) {
+  return database.select({ providerId: serviceProvider.userId, name: user.name,
+    nextSlot: sql<string | null>`(select to_json(min(a.starts_at)) #>> '{}' from provider_availability a
+      where a.provider_id = ${serviceProvider.userId} and a.starts_at > now()
+      and not exists (select 1 from visit v where v.provider_id = a.provider_id and v.starts_at = a.starts_at
+        and v.released_at is null and (v.confirmed_at is not null or v.hold_until > now())))`,
+  })
+    .from(providerService)
+    .innerJoin(serviceProvider, eq(serviceProvider.userId, providerService.providerId))
+    .innerJoin(providerServiceArea, eq(providerServiceArea.providerId, serviceProvider.userId))
+    .innerJoin(user, eq(user.id, serviceProvider.userId))
+    .where(and(
+      eq(providerService.active, true),
+      eq(providerService.approval, "approved"),
+      eq(serviceProvider.approval, "approved"),
+      eq(providerService.serviceId, serviceId),
+      eq(providerServiceArea.postalCode, postal),
+      providerId ? eq(serviceProvider.userId, providerId) : undefined,
+    ));
+}
+
+function requestsFor(accountId: string, isProvider: boolean) {
+  const contactVisible = sql`(${serviceRequest.status} in ('accepted', 'in_progress', 'completed', 'ended_early')
+    or (${serviceRequest.status} = 'cancelled' and ${serviceRequest.respondedAt} is not null))`;
+  return db.select({
+    id: serviceRequest.id, serviceId: serviceRequest.serviceId, description: serviceRequest.description,
+    status: serviceRequest.status, postalCode: serviceRequest.postalCode, serviceName: service.name,
+    deadline: serviceRequest.responseDeadline, reason: serviceRequest.closeReason,
+    otherName: isProvider ? sql<string | null>`case when ${contactVisible} then ${user.name} end` : user.name,
+    otherPhone: sql<string | null>`case when ${contactVisible} then ${user.phone} end`,
+    address: isProvider ? sql<string | null>`case when ${contactVisible} then ${serviceRequest.address} end` : serviceRequest.address,
+    visit: { id: visit.id, startsAt: visit.startsAt, endsAt: visit.endsAt, holdUntil: visit.holdUntil, confirmedAt: visit.confirmedAt },
+  }).from(serviceRequest).innerJoin(service, eq(service.id, serviceRequest.serviceId))
+    .innerJoin(user, eq(user.id, isProvider ? serviceRequest.customerId : serviceRequest.providerId))
+    .leftJoin(visit, and(eq(visit.requestId, serviceRequest.id), isNull(visit.releasedAt)))
+    .where(eq(isProvider ? serviceRequest.providerId : serviceRequest.customerId, accountId))
+    .orderBy(desc(serviceRequest.createdAt));
+}
+
+export const getWorkspace = createServerFn({ method: "GET" })
+  .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional() }))
+  .handler(async ({ data }) => {
+    const account = await requireUser();
+    const viewer = { name: account.name, phone: account.phone };
+    const inbox = await db.select({ id: notification.id, message: notification.message, requestId: notification.requestId, readAt: notification.readAt })
+      .from(notification).where(eq(notification.recipientId, account.id))
+      .orderBy(desc(sql`${notification.readAt} is null`), desc(notification.createdAt)).limit(30);
+    if (account.role === "admin") {
+      const [profiles, offerings, suggestions] = await Promise.all([
+        db.select({ providerId: user.id, name: user.name, address: serviceProvider.address, phone: user.phone })
+          .from(serviceProvider).innerJoin(user, eq(user.id, serviceProvider.userId))
+          .where(eq(serviceProvider.approval, "pending")).orderBy(asc(user.name)),
+        db.select({ providerId: user.id, name: user.name, serviceId: service.id, serviceName: service.name })
+          .from(providerService).innerJoin(user, eq(user.id, providerService.providerId))
+          .innerJoin(service, eq(service.id, providerService.serviceId))
+          .where(and(eq(providerService.approval, "pending"), eq(providerService.active, true)))
+          .orderBy(asc(user.name), asc(service.name)),
+        db.select({ id: categorySuggestion.id, name: categorySuggestion.name, providerName: user.name })
+          .from(categorySuggestion).innerJoin(user, eq(user.id, categorySuggestion.providerId))
+          .where(eq(categorySuggestion.approval, "pending")).orderBy(asc(categorySuggestion.name)),
+      ]);
+      return { role: "admin" as const, viewer, profiles, offerings, suggestions, inbox };
+    }
+
+    const catalog = await db.select().from(service).orderBy(asc(service.name));
+    if (account.role === "provider") {
+      const [profiles, areas, offerings, requests, slots, suggestions] = await Promise.all([
+        db.select({ address: serviceProvider.address, approval: serviceProvider.approval, reason: serviceProvider.rejectionReason })
+          .from(serviceProvider).where(eq(serviceProvider.userId, account.id)),
+        db.select({ postalCode: providerServiceArea.postalCode }).from(providerServiceArea)
+          .where(eq(providerServiceArea.providerId, account.id)).orderBy(asc(providerServiceArea.postalCode)),
+        db.select({ id: service.id, name: service.name, approval: providerService.approval, reason: providerService.rejectionReason })
+          .from(providerService).innerJoin(service, eq(service.id, providerService.serviceId))
+          .where(and(eq(providerService.providerId, account.id), eq(providerService.active, true))).orderBy(asc(service.name)),
+        requestsFor(account.id, true),
+        db.select({ startsAt: providerAvailability.startsAt, endsAt: providerAvailability.endsAt, reserved: sql<boolean>`exists (
+          select 1 from visit v where v.provider_id = ${providerAvailability}.${sql.identifier("provider_id")}
+          and v.starts_at = ${providerAvailability}.${sql.identifier("starts_at")}
+          and v.released_at is null and (v.confirmed_at is not null or v.hold_until > now()))` })
+          .from(providerAvailability).where(and(eq(providerAvailability.providerId, account.id), gt(providerAvailability.startsAt, sql`now()`)))
+          .orderBy(asc(providerAvailability.startsAt)),
+        db.select({ id: categorySuggestion.id, name: categorySuggestion.name, approval: categorySuggestion.approval, reason: categorySuggestion.rejectionReason })
+          .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
+      ]);
+      return { role: "provider" as const, viewer, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, catalog, inbox };
+    }
+
+    const [profiles, requests, matches] = await Promise.all([
+      db.select({ address: customerProfile.address }).from(customerProfile).where(eq(customerProfile.userId, account.id)),
+      requestsFor(account.id, false),
+      data.serviceId && data.postalCode
+        ? discoverableOfferings(db, data.serviceId, data.postalCode).orderBy(asc(user.name))
+        : [],
+    ]);
+    return { role: "customer" as const, viewer, profile: profiles[0], requests, matches, catalog, inbox };
+  });
+
+export const saveProfile = createServerFn({ method: "POST" })
+  .validator(z.object({ address: text(400), phone: z.string().trim().regex(/^\+?[\d ()-]{7,24}$/, "Enter a phone number."), postalCodes: z.array(postalCode).max(25).default([]) }))
+  .handler(async ({ data }) => {
+    const account = await requireUser();
+    if (account.role === "admin") throw new Response("Forbidden", { status: 403 });
+    if (account.role === "provider" && data.postalCodes.length === 0) throw new Error("Enter at least one postal code you serve.");
+    await db.transaction(async (transaction) => {
+      await transaction.update(user).set({ phone: data.phone }).where(eq(user.id, account.id));
+      if (account.role === "customer") {
+        await transaction.insert(customerProfile).values({ userId: account.id, address: data.address })
+          .onConflictDoUpdate({ target: customerProfile.userId, set: { address: data.address } });
+        return;
+      }
+      const [previous] = await transaction.select({ approval: serviceProvider.approval }).from(serviceProvider)
+        .where(eq(serviceProvider.userId, account.id)).for("update");
+      await transaction.insert(serviceProvider).values({ userId: account.id, address: data.address })
+        .onConflictDoUpdate({ target: serviceProvider.userId, set: {
+          address: data.address,
+          approval: sql`case when ${serviceProvider.approval} = 'rejected' then 'pending' else ${serviceProvider.approval} end`,
+          rejectionReason: null,
+        } });
+      await transaction.delete(providerServiceArea).where(eq(providerServiceArea.providerId, account.id));
+      await transaction.insert(providerServiceArea).values([...new Set(data.postalCodes)].map((code) => ({ providerId: account.id, postalCode: code })));
+      if (!previous || previous.approval === "rejected") await notifyAdmin(transaction, "A provider profile is ready for review.");
+    });
+  });
+
+export const submitOffering = createServerFn({ method: "POST" })
+  .validator(z.object({ serviceId: uuid }))
+  .handler(async ({ data }) => {
+    const account = await requireUser("provider");
+    const [profile] = await db.select({ id: serviceProvider.userId }).from(serviceProvider).where(eq(serviceProvider.userId, account.id));
+    if (!profile) throw new Error("Save your profile before adding offerings.");
+    await db.transaction(async (transaction) => {
+      const [submitted] = await transaction.insert(providerService).values({ providerId: account.id, serviceId: data.serviceId })
+        .onConflictDoUpdate({ target: [providerService.providerId, providerService.serviceId],
+          set: { active: true, approval: "pending", reviewedBy: null, reviewedAt: null, rejectionReason: null },
+          setWhere: or(eq(providerService.approval, "rejected"), eq(providerService.active, false)),
+        }).returning({ id: providerService.serviceId });
+      if (submitted) await notifyAdmin(transaction, "A service offering is ready for review.");
+    });
+  });
+
+export const reviewProvider = createServerFn({ method: "POST" })
+  .validator(z.object({ providerId: uuid, serviceId: uuid.optional(), decision: z.enum(["approved", "rejected"]), reason: z.string().trim().max(400).optional() }))
+  .handler(async ({ data }) => {
+    const admin = await requireUser("admin");
+    if (data.decision === "rejected" && !data.reason) throw new Error("Enter a reason for rejecting this item.");
+    const values = { approval: data.decision, reviewedBy: admin.id, reviewedAt: new Date(), rejectionReason: data.decision === "rejected" ? data.reason : null };
+    await db.transaction(async (transaction) => {
+      const reviewed = data.serviceId
+        ? await transaction.update(providerService).set(values).where(and(eq(providerService.providerId, data.providerId),
+          eq(providerService.serviceId, data.serviceId), eq(providerService.approval, "pending"), eq(providerService.active, true))).returning({ id: providerService.providerId })
+        : await transaction.update(serviceProvider).set(values).where(and(eq(serviceProvider.userId, data.providerId),
+          eq(serviceProvider.approval, "pending"))).returning({ id: serviceProvider.userId });
+      if (!reviewed.length) throw new Error("This item is no longer awaiting review.");
+      await notify(transaction, data.providerId, `Your ${data.serviceId ? "service offering" : "provider profile"} was ${data.decision}.`);
+    });
+  });
+
+export const submitRequest = createServerFn({ method: "POST" })
+  .validator(z.object({ serviceId: uuid, providerId: uuid, postalCode, address: text(400), description: text(1000) }))
+  .handler(async ({ data }) => {
+    const customer = await requireUser("customer");
+    if (!customer.phone) throw new Error("Add a phone number before sending a request.");
+    await db.transaction(async (transaction) => {
+      const [profile] = await transaction.select({ id: customerProfile.userId }).from(customerProfile).where(eq(customerProfile.userId, customer.id));
+      if (!profile) throw new Error("Save your profile before sending a request.");
+      const [offering] = await discoverableOfferings(transaction, data.serviceId, data.postalCode, data.providerId)
+        .for("share", { of: [providerService, serviceProvider, providerServiceArea] });
+      if (!offering) throw new Error("This provider is no longer available for that service and postal code.");
+      const [request] = await transaction.insert(serviceRequest).values({ ...data, customerId: customer.id,
+        responseDeadline: sql`now() + interval '24 hours'`,
+      }).returning({ id: serviceRequest.id });
+      await notify(transaction, data.providerId, "You received a new service request.", request.id);
+    });
+  });
+
+export const saveAvailability = createServerFn({ method: "POST" })
+  .validator(z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetime() }))
+  .handler(async ({ data }) => {
+    const provider = await requireUser("provider");
+    const startsAt = new Date(data.startsAt);
+    const endsAt = new Date(data.endsAt);
+    if (startsAt <= new Date() || endsAt <= startsAt) throw new Error("Choose a future start time and an end time after it.");
+    try {
+      await db.insert(providerAvailability).values({ providerId: provider.id, startsAt, endsAt });
+    } catch (error) {
+      const code = (error as { cause?: { code?: string } }).cause?.code;
+      if (code === "23P01" || code === "23505") throw new Error("That time overlaps an existing availability slot.");
+      if (code === "23503") throw new Error("Save your provider profile first.");
+      throw error;
+    }
+  });
+
+export const actOnRequest = createServerFn({ method: "POST" })
+  .validator(z.object({ requestId: uuid, action: z.enum(["propose", "decline", "confirm", "reschedule", "cancel", "start", "complete", "end"]),
+    slotStart: z.iso.datetime().optional(), reason: z.string().trim().max(400).optional(), code: z.string().regex(/^\d{6}$/).optional() }))
+  .handler(async ({ data }) => changeRequest((await requireUser()).id, data));
+
+export const getStartCode = createServerFn({ method: "POST" })
+  .validator(z.object({ requestId: uuid }))
+  .handler(async ({ data }) => issueStartCode(data.requestId, (await requireUser("customer")).id));
+
+export const markInboxRead = createServerFn({ method: "POST" }).handler(async () => {
+  const account = await requireUser();
+  await db.update(notification).set({ readAt: sql`now()` }).where(and(eq(notification.recipientId, account.id), isNull(notification.readAt)));
+});
+
+export const suggestCategory = createServerFn({ method: "POST" })
+  .validator(z.object({ name: text(80) }))
+  .handler(async ({ data }) => {
+    const account = await requireUser("provider");
+    await db.transaction(async (transaction) => {
+      const [profile] = await transaction.select({ id: serviceProvider.userId }).from(serviceProvider).where(eq(serviceProvider.userId, account.id));
+      if (!profile) throw new Error("Save your provider profile first.");
+      const [existing] = await transaction.select({ id: service.id }).from(service).where(sql`lower(${service.name}) = lower(${data.name})`);
+      if (existing) throw new Error("This service is already in the catalog.");
+      const [suggestion] = await transaction.insert(categorySuggestion).values({ providerId: account.id, name: data.name })
+        .onConflictDoNothing().returning({ id: categorySuggestion.id });
+      if (!suggestion) throw new Error("You already have a pending suggestion for this category.");
+      await notifyAdmin(transaction, "A provider suggested a new service category.");
+    });
+  });
+
+export const reviewCategory = createServerFn({ method: "POST" })
+  .validator(z.object({ id: uuid, decision: z.enum(["approved", "rejected"]), reason: z.string().trim().max(400).optional() }))
+  .handler(async ({ data }) => {
+    const admin = await requireUser("admin");
+    if (data.decision === "rejected" && !data.reason) throw new Error("Enter a reason for rejecting this suggestion.");
+    await db.transaction(async (transaction) => {
+      const [suggestion] = await transaction.update(categorySuggestion).set({ approval: data.decision, reviewedBy: admin.id,
+        reviewedAt: new Date(), rejectionReason: data.decision === "rejected" ? data.reason : null })
+        .where(and(eq(categorySuggestion.id, data.id), eq(categorySuggestion.approval, "pending"))).returning();
+      if (!suggestion) throw new Error("This suggestion has already been reviewed.");
+      if (data.decision === "approved") {
+        await transaction.execute(sql`lock table ${service} in share row exclusive mode`);
+        const [existing] = await transaction.select({ id: service.id }).from(service).where(sql`lower(${service.name}) = lower(${suggestion.name})`);
+        if (!existing) await transaction.insert(service).values({ name: suggestion.name });
+      }
+      await notify(transaction, suggestion.providerId, `Your category suggestion for ${suggestion.name} was ${data.decision}.`);
+    });
+  });
+
+export const removeOffering = createServerFn({ method: "POST" })
+  .validator(z.object({ serviceId: uuid }))
+  .handler(async ({ data }) => {
+    const provider = await requireUser("provider");
+    await db.update(providerService).set({ active: false }).where(and(eq(providerService.providerId, provider.id), eq(providerService.serviceId, data.serviceId)));
+  });

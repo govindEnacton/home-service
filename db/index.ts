@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { createConnection } from "node:net";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";

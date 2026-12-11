@@ -22,7 +22,7 @@ export const auth = betterAuth({
     user: {
       create: {
         before: async (user) => {
-          if (!userRole.enumValues.some((role) => role === user.role)) {
+          if (user.role !== "customer" && user.role !== "provider") {
             throw new APIError("BAD_REQUEST", { message: "Choose a valid account type." });
           }
         },

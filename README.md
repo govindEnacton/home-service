@@ -1,36 +1,23 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Home Service Management
 
-## Getting Started
+TanStack Start app for customers requesting home services, providers managing offerings, and an admin reviewing providers and offerings. See the [v1 technical design](docs/v1-technical-design.md).
 
-First, run the development server:
+## Run locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Install dependencies with `bun install`.
+2. Set `DATABASE_URL` to your development PostgreSQL or Neon connection string, `BETTER_AUTH_SECRET` to a strong generated secret, and `BETTER_AUTH_URL` to `http://localhost:3000` in `.env`.
+3. Run `bun run db:migrate`, then `bun run dev`.
+4. Register a fresh account for the admin. Before creating a customer or provider profile, run `bun run db:admin admin@example.com` with that account's email. This creates its admin profile. Then sign back in as the admin.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## V1 workflow
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. A provider saves their profile and service area, submits an offering, and publishes availability slots. The admin approves the profile and offering. Providers can also suggest a new catalog category for admin review.
+2. A customer finds an approved offering by service and postal code and sends a request. The assigned provider has 24 hours to accept and propose a slot or decline. The proposed slot is held until the earlier of 24 hours after the proposal and the slot start. The customer can confirm or ask for another time.
+3. When the provider arrives, the customer shows a one-time start code valid for ten minutes. The provider enters it and marks the visit complete when the work is done. Before the visit starts, the request can be cancelled according to its status. After it starts, either participant can end it early with a reason.
+4. Both dashboards receive updates through SSE and keep unread notifications in PostgreSQL. The running TanStack server checks request and hold expiry in the background. Slot labels show India Standard Time, and the availability form interprets inputs in the device timezone.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Checks
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `bun run build` builds the browser and server bundles and generates route types.
+- `bun run typecheck` checks types. On a fresh checkout, build first if the generated route tree is missing.
+- Install the Playwright browser with `bunx playwright install chromium`. Set `TEST_DATABASE_URL` to an isolated PostgreSQL database, then run `bun run test`. Stop the project's dev server first so Playwright can start its own. The tests apply migrations and create test accounts in the isolated database.

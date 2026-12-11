@@ -1,7 +1,7 @@
 import { relations } from "drizzle-orm";
 import { pgEnum, pgTable, text, timestamp, boolean, index, unique, uuid } from "drizzle-orm/pg-core";
 
-export const userRole = pgEnum("user_role", ["customer", "provider"]);
+export const userRole = pgEnum("user_role", ["customer", "provider", "admin"]);
 
 export const user = pgTable("user", {
   id: uuid("id").primaryKey().defaultRandom(),

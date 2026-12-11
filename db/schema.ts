@@ -37,11 +37,32 @@ export const customerProfile = pgTable(
   ],
 );
 
+export const adminProfile = pgTable("admin_profile", {
+  userId: uuid("user_id").primaryKey(),
+  role: userRole("role").default("admin").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  foreignKey({
+    name: "admin_profile_user_role_fk",
+    columns: [table.userId, table.role],
+    foreignColumns: [user.id, user.role],
+  }).onDelete("cascade"),
+  check("admin_profile_admin_role", sql`${table.role} = 'admin'`),
+  uniqueIndex("admin_profile_single_admin").on(sql`(true)`),
+]);
+
+export const approvalStatus = pgEnum("approval_status", ["pending", "approved", "rejected"]);
+
 export const serviceProvider = pgTable(
   "service_provider",
   {
     userId: uuid("user_id").primaryKey(),
     role: userRole("role").default("provider").notNull(),
+    address: text("address"),
+    approval: approvalStatus("approval").default("pending").notNull(),
+    reviewedBy: uuid("reviewed_by").references(() => user.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
   },
   (table) => [
     foreignKey({
@@ -51,6 +72,15 @@ export const serviceProvider = pgTable(
     }).onDelete("cascade"),
     check("service_provider_provider_role", sql`${table.role} = 'provider'`),
   ],
+);
+
+export const providerServiceArea = pgTable(
+  "provider_service_area",
+  {
+    providerId: uuid("provider_id").notNull().references(() => serviceProvider.userId, { onDelete: "cascade" }),
+    postalCode: text("postal_code").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.providerId, table.postalCode] }), index().on(table.postalCode)],
 );
 
 export const service = pgTable("service", {
@@ -68,6 +98,10 @@ export const providerService = pgTable(
       .notNull()
       .references(() => service.id, { onDelete: "cascade" }),
     active: boolean("active").default(true).notNull(),
+    approval: approvalStatus("approval").default("pending").notNull(),
+    reviewedBy: uuid("reviewed_by").references(() => user.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
   },
   (table) => [
     primaryKey({ columns: [table.providerId, table.serviceId] }),
@@ -129,6 +163,10 @@ export const requestStatus = pgEnum("request_status", [
   "accepted",
   "declined",
   "completed",
+  "expired",
+  "cancelled",
+  "in_progress",
+  "ended_early",
 ]);
 
 export const serviceRequest = pgTable(
@@ -141,10 +179,15 @@ export const serviceRequest = pgTable(
     recurringRequestId: uuid("recurring_request_id"),
     description: text("description").notNull(),
     address: text("address").notNull(),
+    postalCode: text("postal_code"),
+    responseDeadline: timestamp("response_deadline", { withTimezone: true }),
     status: requestStatus("status").default("pending").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     respondedAt: timestamp("responded_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closedBy: uuid("closed_by").references(() => user.id),
+    closeReason: text("close_reason"),
     scheduledStartAt: timestamp("scheduled_start_at", { withTimezone: true }),
     scheduledEndAt: timestamp("scheduled_end_at", { withTimezone: true }),
   },
@@ -166,6 +209,8 @@ export const serviceRequest = pgTable(
     }),
     unique("service_request_occurrence_unique").on(table.recurringRequestId, table.scheduledStartAt),
     unique("service_request_customer_status_unique").on(table.id, table.customerId, table.status),
+    unique("service_request_id_provider_unique").on(table.id, table.providerId),
+    index().on(table.responseDeadline).where(sql`${table.status} = 'pending'`),
     uniqueIndex("service_request_booked_slot_unique")
       .on(table.providerId, table.scheduledStartAt)
       .where(sql`${table.scheduledStartAt} is not null and ${table.status} in ('accepted', 'completed')`),
@@ -175,7 +220,7 @@ export const serviceRequest = pgTable(
     check("service_request_slot_pair", sql`(${table.scheduledStartAt} is null) = (${table.scheduledEndAt} is null)`),
     check("service_request_recurrence_needs_slot", sql`${table.recurringRequestId} is null or ${table.scheduledStartAt} is not null`),
     check("service_request_status_times", sql`
-      (${table.status} = 'pending') = (${table.respondedAt} is null)
+      (${table.status} <> 'pending' or ${table.respondedAt} is null)
       and (${table.status} = 'completed') = (${table.completedAt} is not null)
       and (${table.respondedAt} is null or ${table.respondedAt} >= ${table.createdAt})
       and (${table.completedAt} is null or ${table.completedAt} >= ${table.respondedAt})
@@ -203,3 +248,55 @@ export const serviceFeedback = pgTable(
     check("service_feedback_rating_range", sql`${table.rating} between 1 and 5`),
   ],
 );
+
+export const visit = pgTable("visit", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  requestId: uuid("request_id").notNull(),
+  providerId: uuid("provider_id").notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  holdUntil: timestamp("hold_until", { withTimezone: true }).notNull(),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  codeNonce: uuid("code_nonce"),
+  codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }),
+  codeAttempts: integer("code_attempts").notNull().default(0),
+}, (table) => [
+  foreignKey({
+    name: "visit_request_provider_fk",
+    columns: [table.requestId, table.providerId],
+    foreignColumns: [serviceRequest.id, serviceRequest.providerId],
+  }),
+  foreignKey({
+    name: "visit_slot_fk",
+    columns: [table.providerId, table.startsAt, table.endsAt],
+    foreignColumns: [providerAvailability.providerId, providerAvailability.startsAt, providerAvailability.endsAt],
+  }),
+  uniqueIndex("visit_active_slot_unique").on(table.providerId, table.startsAt).where(sql`${table.releasedAt} is null`),
+  uniqueIndex("visit_active_request_unique").on(table.requestId).where(sql`${table.releasedAt} is null`),
+  index().on(table.holdUntil).where(sql`${table.confirmedAt} is null and ${table.releasedAt} is null`),
+]);
+
+export const notification = pgTable("notification", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  recipientId: uuid("recipient_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  message: text("message").notNull(),
+  requestId: uuid("request_id").references(() => serviceRequest.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+}, (table) => [index().on(table.recipientId, table.createdAt, table.id)]);
+
+export const categorySuggestion = pgTable("category_suggestion", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  providerId: uuid("provider_id").notNull().references(() => serviceProvider.userId),
+  name: text("name").notNull(),
+  approval: approvalStatus("approval").notNull().default("pending"),
+  reviewedBy: uuid("reviewed_by").references(() => user.id),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  rejectionReason: text("rejection_reason"),
+}, (table) => [
+  index().on(table.providerId),
+  uniqueIndex("category_suggestion_pending_unique").on(table.providerId, sql`lower(${table.name})`).where(sql`${table.approval} = 'pending'`),
+]);
