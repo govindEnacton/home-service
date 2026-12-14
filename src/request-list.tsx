@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { ClipboardList } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { ActionForm, formValue } from "./action-form";
 import { actOnRequest, getStartCode, type getWorkspace } from "./workspace.functions";
 import type { RequestAction } from "./workflow.server";
 
-const statusLabels = {
+export const requestStatusLabels = {
   pending: "Pending", accepted: "Accepted", declined: "Declined", expired: "Expired",
   cancelled: "Cancelled", in_progress: "In Progress", completed: "Completed", ended_early: "Ended Early",
 };
@@ -27,8 +28,8 @@ function timeRemaining(deadline: Date, now: number) {
   return minutes === 0 ? "deadline reached" : `${hours > 0 ? `${hours}h ` : ""}${minutes % 60}m left`;
 }
 
-export function RequestList({ provider = false, requests, slots = [], onRetry }: {
-  provider?: boolean; requests: Request[]; slots?: Slot[]; onRetry?: (request: Request) => void;
+export function RequestList({ provider = false, requests, slots = [], onRetry, showHeading = true }: {
+  provider?: boolean; requests: Request[]; slots?: Slot[]; onRetry?: (request: Request) => void; showHeading?: boolean;
 }) {
   const [now, setNow] = useState(0);
   useEffect(() => {
@@ -38,16 +39,16 @@ export function RequestList({ provider = false, requests, slots = [], onRetry }:
     return () => clearInterval(timer);
   }, []);
 
-  return <section id="requests" aria-labelledby="requests-title">
-    <h2 id="requests-title" className="mb-3 flex items-center gap-2 text-xl font-semibold"><ClipboardList size={19} aria-hidden="true" />{provider ? "Incoming requests" : "My requests"}</h2>
+  return <section id="requests" aria-labelledby={showHeading ? "requests-title" : undefined}>
+    {showHeading && <h2 id="requests-title" className="mb-3 flex items-center gap-2 text-xl font-semibold"><ClipboardList size={19} aria-hidden="true" />{provider ? "Incoming requests" : "My requests"}</h2>}
     <Card><CardContent>
-      {requests.length ? <ul className="divide-y">{requests.map((request) => <li className="space-y-3 py-4 first:pt-0 last:pb-0" id={`request-${request.id}`} key={request.id}>
+      {requests.length ? <ul className="divide-y">{requests.map((request) => <li className="scroll-mt-20 space-y-3 py-4 first:pt-0 last:pb-0" id={`request-${request.id}`} key={request.id}>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="font-semibold">{request.serviceName}</h3><p className="mt-1 wrap-break-word">{request.description}</p>
             <p className="mt-1 text-muted-foreground">{[request.otherName, request.postalCode].filter(Boolean).join(" · ")}</p>
           </div>
-          <Badge variant="secondary">{statusLabels[request.status]}</Badge>
+          <Badge variant="secondary">{requestStatusLabels[request.status]}</Badge>
         </div>
         {request.deadline && request.status === "pending" && <p className="text-muted-foreground">Response due {formatTime(request.deadline)}{now ? ` · ${timeRemaining(request.deadline, now)}` : ""}</p>}
         {request.visit && <div className="space-y-1 text-muted-foreground">
@@ -87,7 +88,7 @@ function RequestActions({ request, provider, slots, now }: { request: Request; p
             </NativeSelect>
           </Field><Button disabled={busy}>{pending ? "Accept and propose" : "Propose another time"}</Button>
         </div>}
-      </ActionForm> : <Button variant="outline" asChild><a href="#availability">Add an availability slot</a></Button>}
+      </ActionForm> : <Button variant="outline" asChild><Link to="/dashboard" search={{ view: "availability" }}>Add an availability slot</Link></Button>}
       {pending && <ActionForm onAction={() => send("decline")}>{(busy) => <Button variant="outline" disabled={busy}>Decline request</Button>}</ActionForm>}
     </>}
     {!provider && accepted && held && <ActionForm onAction={(form) => send(formValue(form, "choice") === "different" ? "reschedule" : "confirm")}>

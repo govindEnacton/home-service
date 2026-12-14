@@ -27,7 +27,7 @@ for (const role of ["customer", "provider"] as const) {
         await expect(page).toHaveURL(/\/login$/);
       } else {
         await expect(page).toHaveURL(/\/dashboard$/);
-        await expect(page.getByRole("heading", { name: role === "customer" ? "Find home services" : "Provider dashboard" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: role === "customer" ? "Find home services" : "Set up your provider account" })).toBeVisible();
       }
     }
 

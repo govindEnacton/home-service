@@ -10,7 +10,7 @@ export default defineConfig({
   testDir: "./tests",
   use: { baseURL, actionTimeout: 10_000, trace: "retain-on-failure" },
   webServer: {
-    command: "bun run db:migrate && bun run dev --host 127.0.0.1 --port 4177 --strictPort",
+    command: "bun run db:migrate && bun run dev --host 127.0.0.1 --port 4177 --strictPort --bypass-lock",
     url: `${baseURL}/login`,
     env: { DATABASE_URL: databaseURL, BETTER_AUTH_URL: baseURL, BETTER_AUTH_SECRET: "playwright-isolated-test-secret-32-characters" },
   },

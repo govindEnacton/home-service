@@ -1,24 +1,25 @@
 import { useEffect, useId, useState } from "react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
-import { ArrowRight, House, Search, ShieldCheck, Wrench } from "lucide-react";
+import { House, ShieldCheck, Wrench } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { authClient } from "@/lib/auth-client";
 import { authRoutes } from "@/lib/auth-routes";
-import { getWorkspace, markInboxRead, removeOffering, reviewCategory, reviewProvider, saveAvailability, saveProfile, submitOffering, submitRequest, suggestCategory } from "../workspace.functions";
+import { getWorkspace, markInboxRead, reviewCategory, reviewProvider, saveProfile } from "../workspace.functions";
 import { ActionForm, formValue } from "../action-form";
-import { formatTime, RequestList } from "../request-list";
+import { splitPostalCodes } from "../provider-details";
+import { ProviderDashboard } from "../provider-dashboard";
+import type { DashboardView } from "../dashboard-shell";
+import { CustomerDashboard, type CustomerDashboardSearch } from "../customer-dashboard";
 
 export const Route = createFileRoute("/dashboard")({
-  validateSearch: (search: Record<string, unknown>): { serviceId?: string; postalCode?: string; retry?: string } => ({
+  validateSearch: (search: Record<string, unknown>): Omit<CustomerDashboardSearch, "view"> & { view?: DashboardView } => ({
+    view: search.view === "profile" || search.view === "requests" || search.view === "overview" || search.view === "availability" || search.view === "services" ? search.view : undefined,
     serviceId: typeof search.serviceId === "string" ? search.serviceId : undefined,
     postalCode: typeof search.postalCode === "string" ? search.postalCode : undefined,
     retry: typeof search.retry === "string" ? search.retry : undefined,
@@ -32,12 +33,6 @@ export const Route = createFileRoute("/dashboard")({
 
 type Workspace = Awaited<ReturnType<typeof getWorkspace>>;
 type WorkspaceFor<Role extends Workspace["role"]> = Extract<Workspace, { role: Role }>;
-type Catalog = WorkspaceFor<"customer">["catalog"];
-const statusLabels = {
-  pending: "Pending", approved: "Approved", rejected: "Rejected",
-  accepted: "Accepted", declined: "Declined", completed: "Completed",
-};
-
 function DashboardError() {
   const router = useRouter();
   return <main className="mx-auto max-w-lg px-5 py-12">
@@ -64,33 +59,38 @@ function Dashboard() {
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
+  const signOut = (
+    <Button variant="outline" disabled={signingOut} onClick={async () => {
+      setSigningOut(true);
+      setSignOutError(false);
+      try {
+        const result = await authClient.signOut();
+        if (result.error) throw new Error();
+        await navigate({ to: authRoutes[workspace.role].login });
+      } catch {
+        setSignOutError(true);
+      } finally {
+        setSigningOut(false);
+      }
+    }}>{signingOut ? "Signing out…" : "Sign out"}</Button>
+  );
+  if (workspace.role === "customer") {
+    return <CustomerDashboard workspace={workspace} search={{ ...search, view: search.view === "requests" || search.view === "profile" ? search.view : undefined }} signOut={signOut} signOutError={signOutError}
+      profileForm={<ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone} />} />;
+  }
+  if (workspace.role === "provider") {
+    return <ProviderDashboard workspace={workspace} view={search.view} signOut={signOut} signOutError={signOutError}
+      profileForm={<ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone} areas={workspace.areas} />} />;
+  }
   const unread = workspace.inbox.filter((item) => !item.readAt).length;
-  const title = workspace.role === "admin" ? "Provider approvals" : workspace.role === "provider" ? "Provider dashboard" : "Find home services";
-  const description = workspace.role === "admin" ? "Review profiles and offerings before they appear in search."
-    : workspace.role === "provider" ? "Manage your offerings and see incoming service requests."
-    : "Choose a service and postal code to see approved providers in your area.";
-  const sectionLinks = workspace.role === "admin" ? [["profiles", "Provider profiles"], ["offerings", "Service offerings"], ["categories", "Category suggestions"], ["inbox", "Notifications"]]
-    : workspace.role === "provider" ? [["requests", "Incoming requests"], ["availability", "Availability"], ["profile", "Provider profile"], ["offerings", "Service offerings"], ["categories", "Category suggestions"], ["inbox", "Notifications"]]
-    : [["discovery", "Find a provider"], ["requests", "My requests"], ["profile", "Customer profile"], ["inbox", "Notifications"]];
+  const sectionLinks = [["profiles", "Provider profiles"], ["offerings", "Service offerings"], ["categories", "Category suggestions"], ["inbox", "Notifications"]];
   return (
     <>
       <header className="border-b bg-card">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-4 sm:px-8">
           <div className="flex items-center gap-2.5 text-primary"><House className="size-5" aria-hidden="true" /><span className="font-semibold text-foreground">Home Service</span></div>
           <div className="flex items-center gap-3"><span className="hidden max-w-40 truncate text-sm text-muted-foreground sm:inline">{workspace.viewer.name}</span>
-            <Button variant="outline" disabled={signingOut} onClick={async () => {
-              setSigningOut(true);
-              setSignOutError(false);
-              try {
-                const result = await authClient.signOut();
-                if (result.error) throw new Error();
-                await navigate({ to: authRoutes[workspace.role].login });
-              } catch {
-                setSignOutError(true);
-              } finally {
-                setSigningOut(false);
-              }
-            }}>{signingOut ? "Signing out…" : "Sign out"}</Button>
+            {signOut}
           </div>
         </div>
       </header>
@@ -101,26 +101,14 @@ function Dashboard() {
           </a></Button>)}
         </nav>
         <main className="min-w-0 space-y-7">
-          <div className="border-b pb-6"><h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1><p className="mt-2 text-sm text-muted-foreground sm:text-base">{description}</p></div>
+          <div className="border-b pb-6"><h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Provider approvals</h1><p className="mt-2 text-sm text-muted-foreground sm:text-base">Review profiles and offerings before they appear in search.</p></div>
           {signOutError && <Alert variant="destructive"><AlertDescription>Could not sign out. Try again.</AlertDescription></Alert>}
-          {workspace.role === "admin" && <AdminDashboard workspace={workspace} />}
-          {workspace.role === "provider" && <ProviderDashboard workspace={workspace} />}
-          {workspace.role === "customer" && <CustomerDashboard key={`${search.serviceId}:${search.postalCode}:${search.retry}`} workspace={workspace} search={search} />}
+          <AdminDashboard workspace={workspace} />
           <Inbox items={workspace.inbox} />
         </main>
       </div>
     </>
   );
-}
-
-function ServiceSelect({ catalog, id, selected }: { catalog: Catalog; id: string; selected?: string }) {
-  return <Field>
-    <FieldLabel htmlFor={id}>Service</FieldLabel>
-    <NativeSelect key={`${selected}:${catalog.map((item) => item.id).join(",")}`} className="w-full" id={id} name="serviceId" defaultValue={selected ?? ""} required>
-      <NativeSelectOption value="" disabled>Choose a service</NativeSelectOption>
-      {catalog.map((item) => <NativeSelectOption key={item.id} value={item.id}>{item.name}</NativeSelectOption>)}
-    </NativeSelect>
-  </Field>;
 }
 
 function ProfileForm({ address, phone, areas }: { address?: string | null; phone?: string | null; areas?: string[] }) {
@@ -130,7 +118,7 @@ function ProfileForm({ address, phone, areas }: { address?: string | null; phone
     <CardContent>
       <ActionForm success="Profile saved." onAction={(form) => saveProfile({ data: {
         address: formValue(form, "address"), phone: formValue(form, "phone"),
-        postalCodes: formValue(form, "postalCodes").split(",").map((value) => value.trim()).filter(Boolean),
+        postalCodes: splitPostalCodes(formValue(form, "postalCodes")),
       } })}>
         {(busy) => <FieldGroup>
           <Field><FieldLabel htmlFor="profile-address">Profile address</FieldLabel><Input id="profile-address" name="address" defaultValue={address ?? ""} maxLength={400} required /></Field>
@@ -143,113 +131,6 @@ function ProfileForm({ address, phone, areas }: { address?: string | null; phone
       </ActionForm>
     </CardContent>
   </Card>;
-}
-
-function CustomerDashboard({ workspace, search }: { workspace: WorkspaceFor<"customer">; search: { serviceId?: string; postalCode?: string; retry?: string } }) {
-  const navigate = Route.useNavigate();
-  const [selected, setSelected] = useState<WorkspaceFor<"customer">["matches"][number]>();
-  const [searching, setSearching] = useState(false);
-  const ready = Boolean(workspace.profile && workspace.viewer.phone);
-  const retry = workspace.requests.find((request) => request.id === search.retry);
-
-  async function findProviders(filters: typeof search, scrollToResults = false) {
-    setSearching(true);
-    setSelected(undefined);
-    try {
-      await navigate({ search: filters, hash: scrollToResults ? "discovery" : undefined, resetScroll: false });
-    } finally {
-      setSearching(false);
-    }
-  }
-
-  return <>
-    {!ready && <Alert>
-      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-        <span>Add your address and phone number before sending your first request.</span>
-        <Button asChild variant="outline"><a href="#profile">Set up your profile</a></Button>
-      </AlertDescription>
-    </Alert>}
-    <section id="discovery" aria-labelledby="discovery-title" aria-busy={searching}>
-      <Card>
-        <CardHeader><CardTitle><h2 id="discovery-title" className="flex items-center gap-2"><Search size={17} aria-hidden="true" />Find a provider</h2></CardTitle></CardHeader>
-        <CardContent className="space-y-5">
-          <form className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            void findProviders({ serviceId: formValue(form, "serviceId"), postalCode: formValue(form, "postalCode").trim().toUpperCase() });
-          }}>
-            <ServiceSelect id="search-service" catalog={workspace.catalog} selected={search.serviceId} />
-            <Field><FieldLabel htmlFor="search-postal">Job postal code</FieldLabel><Input id="search-postal" name="postalCode" defaultValue={search.postalCode} pattern="[A-Za-z0-9][A-Za-z0-9 \-]{1,10}[A-Za-z0-9]" maxLength={12} required /></Field>
-            <Button disabled={searching}>{searching ? "Finding providers…" : "Find providers"}</Button>
-          </form>
-          {search.serviceId && search.postalCode && <div aria-live="polite">
-            {workspace.matches.length ? <ul className="divide-y border-t">{workspace.matches.map((match) => <li key={match.providerId} className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
-              <div><p className="font-semibold">{match.name}</p><p className="mt-1 text-muted-foreground">{match.nextSlot ? `Next available ${formatTime(match.nextSlot)}` : "No published time slots"}</p></div>
-              <Button type="button" variant="outline" disabled={searching} onClick={() => setSelected(match)}>Request service <ArrowRight aria-hidden="true" /></Button>
-            </li>)}</ul> : <p className="text-muted-foreground">No approved providers match this service and postal code. Try another postal code.</p>}
-          </div>}
-        </CardContent>
-      </Card>
-    </section>
-    {selected && search.serviceId && search.postalCode && <Card key={selected.providerId}>
-      <CardHeader><CardTitle><h2>Request service from {selected.name}</h2></CardTitle><CardDescription>Job postal code {search.postalCode}</CardDescription></CardHeader>
-      <CardContent>
-        {ready ? <ActionForm onAction={async (form) => {
-          await submitRequest({ data: { serviceId: search.serviceId!, postalCode: search.postalCode!, providerId: selected.providerId,
-            address: formValue(form, "address"), description: formValue(form, "description") } });
-          setSelected(undefined);
-        }}>
-          {(busy) => <FieldGroup>
-            <Field><FieldLabel htmlFor="job-address">Job address</FieldLabel><Input id="job-address" name="address" defaultValue={retry?.address ?? workspace.profile?.address} maxLength={400} required /></Field>
-            <Field><FieldLabel htmlFor="description">Work description</FieldLabel><Textarea id="description" name="description" defaultValue={retry?.description} maxLength={1000} required /></Field>
-            <div className="flex flex-wrap gap-2"><Button disabled={busy}>Send request</Button><Button type="button" variant="ghost" onClick={() => setSelected(undefined)}>Cancel</Button></div>
-          </FieldGroup>}
-        </ActionForm> : <Button asChild variant="outline"><a href="#profile">Complete your profile to send a request</a></Button>}
-      </CardContent>
-    </Card>}
-    <RequestList requests={workspace.requests} onRetry={(request) => {
-      void findProviders({ serviceId: request.serviceId, postalCode: request.postalCode ?? undefined, retry: request.id }, true);
-    }} />
-    <ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone} />
-  </>;
-}
-
-function ProviderDashboard({ workspace }: { workspace: WorkspaceFor<"provider"> }) {
-  const available = workspace.catalog.filter((item) => !workspace.offerings.some((offering) => offering.id === item.id && offering.approval !== "rejected"));
-  return <>
-    <RequestList provider requests={workspace.requests} slots={workspace.slots} />
-    <Availability slots={workspace.slots} ready={Boolean(workspace.profile)} />
-    {workspace.profile && <div className="flex flex-wrap items-center gap-2 text-sm"><span>Profile status</span><Badge variant="secondary">{statusLabels[workspace.profile.approval]}</Badge>{workspace.profile.reason && <span>{workspace.profile.reason}</span>}</div>}
-    <ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone} areas={workspace.areas} />
-    <Card id="offerings">
-      <CardHeader><CardTitle><h2 className="flex items-center gap-2"><Wrench size={17} aria-hidden="true" />Service offerings</h2></CardTitle></CardHeader>
-      <CardContent className="space-y-4">
-        {workspace.offerings.length > 0 && <ul className="divide-y">{workspace.offerings.map((item) => <li key={item.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
-          <div><p className="font-medium">{item.name}</p>{item.reason && <p className="text-muted-foreground">{item.reason}</p>}</div><div className="flex flex-wrap items-center justify-end gap-2"><Badge variant="secondary">{statusLabels[item.approval]}</Badge>
-            <ActionForm onAction={() => removeOffering({ data: { serviceId: item.id } })}>
-              {(busy) => <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${item.name} offering`}>Remove</Button>}
-            </ActionForm>
-          </div>
-        </li>)}</ul>}
-        {workspace.offerings.length > 0 && workspace.profile && available.length > 0 && <Separator />}
-        {!workspace.profile && <p className="text-muted-foreground">Save your provider profile to add services for review.</p>}
-        {workspace.profile && available.length > 0 && <ActionForm onAction={(form) => submitOffering({ data: { serviceId: formValue(form, "serviceId") } })}>
-          {(busy) => <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]"><ServiceSelect id="offering" catalog={available} /><Button disabled={busy}>Submit offering</Button></div>}
-        </ActionForm>}
-      </CardContent>
-    </Card>
-    {workspace.profile && <Card id="categories">
-      <CardHeader><CardTitle><h2>Category suggestions</h2></CardTitle></CardHeader>
-      <CardContent className="space-y-4">
-        {workspace.suggestions.map((item) => <div key={item.id} className="flex flex-wrap items-center gap-2">
-          <span>{item.name}</span><Badge variant="secondary">{statusLabels[item.approval]}</Badge>{item.reason && <p className="w-full text-muted-foreground">{item.reason}</p>}
-        </div>)}
-        <ActionForm success="Suggestion sent for review." onAction={(form) => suggestCategory({ data: { name: formValue(form, "name") } })}>
-          {(busy) => <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]"><Field><FieldLabel htmlFor="category-name">New category name</FieldLabel><Input id="category-name" name="name" maxLength={80} required /></Field><Button disabled={busy}>Suggest category</Button></div>}
-        </ActionForm>
-      </CardContent>
-    </Card>}
-  </>;
 }
 
 function ReviewForm(target: { providerId: string; serviceId?: string } | { categoryId: string }) {
@@ -288,26 +169,6 @@ function AdminDashboard({ workspace }: { workspace: WorkspaceFor<"admin"> }) {
       </li>)}</ul> : <p className="text-muted-foreground">No categories are waiting for review.</p>}</CardContent>
     </Card>
   </>;
-}
-
-function Availability({ slots, ready }: { slots: WorkspaceFor<"provider">["slots"]; ready: boolean }) {
-  return <Card id="availability">
-    <CardHeader><CardTitle><h2>Availability</h2></CardTitle><CardDescription>Add fixed visit windows. Enter times in your device’s timezone.</CardDescription></CardHeader>
-    <CardContent className="space-y-4">
-      {slots.length > 0 && <ul className="divide-y">{slots.map((slot) => <li key={slot.startsAt.toISOString()} className="flex flex-wrap justify-between gap-2 py-2">
-        <span>{formatTime(slot.startsAt)} – {formatTime(slot.endsAt)}</span><Badge variant="secondary">{slot.reserved ? "Reserved" : "Available"}</Badge>
-      </li>)}</ul>}
-      {ready ? <ActionForm success="Availability added." onAction={(form) => saveAvailability({ data: {
-        startsAt: new Date(formValue(form, "startsAt")).toISOString(), endsAt: new Date(formValue(form, "endsAt")).toISOString(),
-      } })}>
-        {(busy) => <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
-          <Field><FieldLabel htmlFor="starts-at">Slot start</FieldLabel><Input id="starts-at" name="startsAt" type="datetime-local" required /></Field>
-          <Field><FieldLabel htmlFor="ends-at">Slot end</FieldLabel><Input id="ends-at" name="endsAt" type="datetime-local" required /></Field>
-          <Button disabled={busy}>Add slot</Button>
-        </div>}
-      </ActionForm> : <p className="text-muted-foreground">Save your provider profile to add availability.</p>}
-    </CardContent>
-  </Card>;
 }
 
 function Inbox({ items }: { items: Workspace["inbox"] }) {

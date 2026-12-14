@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import postgres from "postgres";
-import { expect, test, type APIRequestContext, type Page, type Route } from "@playwright/test";
+import { expect as playwrightExpect, test, type APIRequestContext, type Page, type Route } from "@playwright/test";
 
+// Live updates include the remote database write, the next inbox poll, and a dashboard reload.
+const expect = playwrightExpect.configure({ timeout: 15_000 });
 const password = "a-long-test-password";
 const postalCode = "380001";
 
@@ -22,17 +24,43 @@ async function signUp(page: Page, name: string, email: string, role: "Customer" 
   await expect(page).toHaveURL(/\/dashboard/);
 }
 
-async function setProfile(page: Page, address: string, provider = false) {
-  await page.getByLabel("Profile address").fill(address);
+async function onboardProvider(page: Page, address: string, service: string, firstSlot = false) {
+  await expect(page.getByRole("heading", { name: "Set up your provider account" })).toBeVisible();
   await page.getByLabel("Phone number").fill("9999900000");
-  if (provider) await page.getByLabel("Service postal codes").fill(postalCode);
-  await page.getByRole("button", { name: "Save profile" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Profile saved." })).toBeVisible();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByLabel("Business address").fill(address);
+  await page.getByLabel("Service postal codes").fill(postalCode);
+  await page.getByRole("button", { name: "Continue" }).click();
+  if (firstSlot) {
+    await page.reload();
+    await expect(page.getByText("Step 3 of 4")).toBeVisible();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByLabel("Business address")).toHaveValue(address);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("alert")).toContainText("Choose a service");
+  }
+  await page.getByRole("button", { name: service, exact: true }).click();
+  await page.getByRole("button", { name: "Continue" }).click();
+  if (firstSlot) {
+    await page.getByLabel("Slot start").fill(futureSlot(1, "14:00"));
+    await page.getByLabel("Slot end").fill(futureSlot(1, "16:00"));
+  }
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  await expect(page.getByRole("heading", { name: "Availability", exact: true })).toBeVisible();
+}
+
+async function selectScheduleDay(page: Page, daysAhead: number) {
+  const date = new Date(futureSlot(daysAhead, "12:00") + "+05:30");
+  const name = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(date);
+  const day = page.getByRole("button", { name, exact: true });
+  if (await day.count() === 0) await page.getByRole("button", { name: "Next week" }).click();
+  await day.click();
 }
 
 async function signInAdmin(page: Page, request: APIRequestContext) {
   const email = "workspace-admin@example.test";
-  await request.post("/api/auth/sign-up/email", { data: { name: "Test Admin", email, password, role: "customer" } });
+  await request.post("/api/auth/sign-up/email", { data: { name: "Test Admin", email, password, role: "customer" }, timeout: 20_000 });
   execFileSync("bun", ["run", "db:admin", email], {
     env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL },
   });
@@ -44,7 +72,7 @@ async function signInAdmin(page: Page, request: APIRequestContext) {
 }
 
 test("a customer and provider book, start, and complete a visit with live updates", async ({ browser, request }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const suffix = Date.now();
   const providerName = `Plumber ${suffix}`;
   const privateAddress = "14 Test Lane";
@@ -54,22 +82,29 @@ test("a customer and provider book, start, and complete a visit with live update
   const customer = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const admin = await browser.newPage();
   await signUp(provider, providerName, `provider-${suffix}@example.test`, "Provider");
-  await setProfile(provider, "25 Private Provider Road", true);
-  await provider.getByLabel("Service", { exact: true }).selectOption({ label: "Plumbing" });
-  await provider.getByRole("button", { name: "Submit offering" }).click();
-  await expect(provider.locator("#offerings").getByText("Pending", { exact: true })).toBeVisible();
-  for (const day of [1, 2]) {
-    await provider.getByLabel("Slot start").fill(futureSlot(day, "14:00"));
-    await provider.getByLabel("Slot end").fill(futureSlot(day, "16:00"));
-    await provider.getByRole("button", { name: "Add slot" }).click();
-    await expect(provider.locator("#availability li")).toHaveCount(day);
-  }
+  await onboardProvider(provider, "25 Private Provider Road", "Plumbing", true);
+  await selectScheduleDay(provider, 1);
+  await expect(provider.locator("#availability").getByText("Open for booking")).toBeVisible();
+  await provider.getByRole("button", { name: "Add a time slot", exact: true }).click();
+  await provider.getByLabel("Slot start").fill(futureSlot(2, "14:00"));
+  await provider.getByLabel("Slot end").fill(futureSlot(2, "16:00"));
+  await provider.getByRole("button", { name: "Add slot", exact: true }).click();
+  await expect(provider.getByRole("dialog")).toHaveCount(0);
+  await expect(provider.locator("#availability").getByText("Open for booking")).toBeVisible();
 
   await signUp(customer, "Test Customer", `customer-${suffix}@example.test`, "Customer");
-  await expect(customer.getByRole("link", { name: "Set up your profile" })).toBeVisible();
-  await setProfile(customer, privateAddress);
+  await customer.getByRole("link", { name: "Set up your profile" }).click();
+  await expect(customer.getByText("Step 1 of 2")).toBeVisible();
+  await customer.getByLabel("Phone number").fill("9999900000");
+  await customer.getByRole("button", { name: "Continue" }).click();
+  await expect(customer.getByText("Step 2 of 2")).toBeVisible();
+  await customer.getByLabel("Profile address").fill(privateAddress);
+  await customer.getByRole("button", { name: "Save profile" }).click();
+  await expect(customer.getByRole("status").filter({ hasText: "Profile saved." })).toBeVisible();
+  await customer.getByRole("link", { name: "Back to overview" }).click();
   await expect(customer.getByRole("link", { name: "Set up your profile" })).toHaveCount(0);
-  await customer.getByLabel("Service", { exact: true }).selectOption({ label: "Plumbing" });
+  await customer.getByRole("button", { name: "Plumbing", exact: true }).click();
+  await expect(customer.getByLabel("Job postal code")).toBeFocused();
   await customer.getByLabel("Job postal code").fill(postalCode);
   await customer.getByRole("button", { name: "Find providers" }).click();
   await expect(customer).toHaveURL(/postalCode=(?:%22)?380001(?:%22)?/);
@@ -85,12 +120,28 @@ test("a customer and provider book, start, and complete a visit with live update
   const match = customer.locator("#discovery li").filter({ hasText: providerName });
   await expect(match).toBeVisible();
   await expect(match.getByText("25 Private Provider Road")).toHaveCount(0);
-  await match.getByRole("button", { name: "Request service" }).click();
+  await customer.getByRole("button", { name: "Cleaning", exact: true }).click();
+  await expect(customer.getByRole("heading", { name: `Cleaning providers in ${postalCode}` })).toBeVisible();
+  await expect(match).toHaveCount(0);
+  await customer.getByLabel("Job postal code").fill("380999");
+  await customer.getByRole("button", { name: "Plumbing", exact: true }).click();
+  await expect(customer.getByRole("heading", { name: "Plumbing providers in 380999" })).toBeVisible();
+  await expect(match).toHaveCount(0);
+  await customer.getByLabel("Job postal code").fill(postalCode);
+  await customer.getByRole("button", { name: "Find providers" }).click();
+  await expect(match).toBeVisible();
+  await customer.setViewportSize({ width: 1440, height: 900 });
+  await customer.screenshot({ path: test.info().outputPath("customer-desktop.png"), fullPage: true, animations: "disabled" });
+  await customer.setViewportSize({ width: 390, height: 844 });
+  await customer.screenshot({ path: test.info().outputPath("customer-mobile.png"), fullPage: true, animations: "disabled" });
+  await match.getByRole("button", { name: "Book provider" }).click();
+  await expect(customer.getByRole("dialog").getByLabel("Job postal code")).toHaveValue(postalCode);
   await expect(customer.getByLabel("Job address")).toHaveValue(privateAddress);
   await customer.getByLabel("Work description").fill(description);
   await customer.getByRole("button", { name: "Send request" }).click();
   await expect(customer.locator("#requests li").filter({ hasText: description }).getByText("Pending", { exact: true })).toBeVisible();
 
+  await provider.getByRole("link", { name: `Review ${description}` }).click();
   const incoming = provider.locator("#requests li").filter({ hasText: description });
   await expect(incoming.getByText("Pending", { exact: true })).toBeVisible();
   await expect(incoming.getByText(postalCode, { exact: true })).toBeVisible();
@@ -107,6 +158,16 @@ test("a customer and provider book, start, and complete a visit with live update
   await incoming.getByRole("button", { name: "Propose another time" }).click();
   await outgoing.getByRole("button", { name: "Confirm visit" }).click();
   await expect(incoming.getByText("Confirmed visit", { exact: true })).toBeVisible();
+  await provider.getByRole("link", { name: "Availability", exact: true }).click();
+  await selectScheduleDay(provider, 2);
+  await expect(provider.locator("#availability").getByText("Confirmed visit")).toBeVisible();
+  await provider.setViewportSize({ width: 1280, height: 800 });
+  await provider.screenshot({ path: test.info().outputPath("provider-desktop.png"), animations: "disabled", fullPage: true });
+  await provider.setViewportSize({ width: 390, height: 844 });
+  expect(await provider.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await provider.screenshot({ path: test.info().outputPath("provider-mobile.png"), animations: "disabled", fullPage: true });
+  await provider.setViewportSize({ width: 1280, height: 800 });
+  await provider.locator("#availability").getByRole("link", { name: description }).click();
   await outgoing.getByRole("button", { name: "Show start code" }).click();
   const codeLabel = outgoing.getByRole("status").getByText(/^\d{6}$/);
   await expect(codeLabel).toBeVisible();
@@ -119,19 +180,31 @@ test("a customer and provider book, start, and complete a visit with live update
   await expect(outgoing.getByText("In Progress", { exact: true })).toBeVisible();
   await incoming.getByRole("button", { name: "Mark complete" }).click();
   await expect(outgoing.getByText("Completed", { exact: true })).toBeVisible();
+  await customer.getByRole("button", { name: /Notifications, .* unread/ }).click();
   await expect(customer.locator("#inbox").getByText("Your visit was marked completed.")).toBeVisible();
+  await customer.getByRole("link", { name: "Your visit was marked completed." }).click();
+  await expect(customer).toHaveURL(/view=(?:%22)?requests/);
+  await expect(outgoing.getByText("Completed", { exact: true })).toBeVisible();
+  await customer.getByRole("button", { name: /Notifications, .* unread/ }).click();
   await customer.locator("#inbox").getByRole("button", { name: "Mark all as read" }).click();
   await expect(customer.locator("#inbox").getByText("Unread", { exact: true })).toHaveCount(0);
+  expect(await customer.locator("#inbox li a").evaluateAll((links) => links.every((link) => link.scrollWidth <= link.clientWidth))).toBe(true);
+  await customer.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Close", exact: true }).click();
 
   const categoryName = `Appliance repair ${suffix}`;
+  await provider.getByRole("link", { name: "My services" }).click();
   await provider.getByLabel("New category name").fill(categoryName);
   await provider.getByRole("button", { name: "Suggest category" }).click();
   const suggestion = admin.locator("#categories li").filter({ hasText: categoryName });
   await suggestion.getByRole("button", { name: "Approve category" }).click();
   await expect(provider.locator("#categories").getByText("Approved", { exact: true })).toBeVisible();
 
+  await provider.getByRole("link", { name: "Requests", exact: true }).click();
   const sendAnother = async (details: string) => {
-    await match.getByRole("button", { name: "Request service" }).click();
+    await customer.getByRole("button", { name: "Toggle navigation" }).click();
+    await customer.getByRole("link", { name: "Overview", exact: true }).click();
+    await match.getByRole("button", { name: "Book provider" }).click();
+    await customer.getByRole("dialog").getByLabel("Job postal code").fill(postalCode);
     await customer.getByLabel("Work description").fill(details);
     await customer.getByRole("button", { name: "Send request" }).click();
     const row = provider.locator("#requests li").filter({ hasText: details });
@@ -146,7 +219,7 @@ test("a customer and provider book, start, and complete a visit with live update
     const expired = customer.locator("#requests li").filter({ hasText: expiryDetails });
     await expect(expired.getByText("Expired", { exact: true })).toBeVisible({ timeout: 12_000 });
     await expired.getByRole("button", { name: "Choose another provider" }).click();
-    await match.getByRole("button", { name: "Request service" }).click();
+    await match.getByRole("button", { name: "Book provider" }).click();
     await expect(customer.getByLabel("Work description")).toHaveValue(expiryDetails);
     await customer.getByRole("button", { name: "Cancel", exact: true }).click();
 
@@ -155,7 +228,7 @@ test("a customer and provider book, start, and complete a visit with live update
     const first = await sendAnother(firstDetails);
     await sendAnother(secondDetails);
     const peer = await providerContext.newPage();
-    await peer.goto("/dashboard");
+    await peer.goto("/dashboard?view=requests");
     const second = peer.locator("#requests li").filter({ hasText: secondDetails });
     await first.getByLabel("Visit slot").selectOption({ index: 1 });
     await second.getByLabel("Visit slot").selectOption({ index: 1 });
@@ -171,11 +244,18 @@ test("a customer and provider book, start, and complete a visit with live update
     };
     // Keep the first write in flight until both tabs have submitted the same slot.
     await providerContext.route("**/_serverFn/**", holdForOtherSubmission);
-    await Promise.all([first.getByRole("button", { name: "Accept and propose" }).click(), second.getByRole("button", { name: "Accept and propose" }).click()]);
+    const proposalResponse = (page: Page) => page.waitForResponse((response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname.startsWith("/_serverFn/"));
+    await Promise.all([
+      proposalResponse(provider), proposalResponse(peer),
+      first.getByRole("button", { name: "Accept and propose" }).click(),
+      second.getByRole("button", { name: "Accept and propose" }).click(),
+    ]);
+    await providerContext.unroute("**/_serverFn/**", holdForOtherSubmission);
+    await provider.reload();
     const competing = provider.locator("#requests li").filter({ hasText: new RegExp(`Competing request [AB] ${suffix}`) });
     await expect(competing.getByText("Proposed visit", { exact: true })).toHaveCount(1);
     await expect(competing.getByText("Pending", { exact: true })).toHaveCount(1);
-    await providerContext.unroute("**/_serverFn/**", holdForOtherSubmission);
     const held = competing.filter({ has: provider.getByText("Proposed visit", { exact: true }) });
     const heldId = (await held.getAttribute("id"))!.slice("request-".length);
     await peer.close();
@@ -213,7 +293,12 @@ test("a customer and provider book, start, and complete a visit with live update
     await stoppedCustomer.getByLabel("Reason", { exact: true }).fill("The required part was unavailable.");
     await stoppedCustomer.getByRole("button", { name: "Confirm early ending" }).click();
     await expect(stoppedProvider.getByText("Ended Early", { exact: true })).toBeVisible();
-    await expect(provider.locator("#availability").getByText("Reserved", { exact: true })).toHaveCount(2);
+    await provider.getByRole("link", { name: "Availability", exact: true }).click();
+    await selectScheduleDay(provider, 1);
+    await expect(provider.locator("#availability").getByText("Ended Early", { exact: true })).toBeVisible();
+    await selectScheduleDay(provider, 2);
+    await expect(provider.locator("#availability").getByText("Completed", { exact: true })).toBeVisible();
+    await provider.getByRole("link", { name: "Requests", exact: true }).click();
 
     const pendingDetails = `Cancelled before response ${suffix}`;
     const pendingProvider = await sendAnother(pendingDetails);
@@ -223,38 +308,41 @@ test("a customer and provider book, start, and complete a visit with live update
     await expect(pendingProvider.getByText("Cancelled", { exact: true })).toBeVisible();
     expect(await pendingProvider.textContent()).not.toContain(privateAddress);
 
+    await provider.getByRole("link", { name: "My services" }).click();
     await provider.getByRole("button", { name: "Remove Plumbing offering" }).click();
     await expect(provider.locator("#offerings li").getByText("Plumbing", { exact: true })).toHaveCount(0);
+    await customer.getByRole("button", { name: "Toggle navigation" }).click();
+    await customer.getByRole("link", { name: "Overview", exact: true }).click();
     await customer.reload();
     await expect(match).toHaveCount(0);
 
   } finally {
     await database.end();
   }
+  await provider.getByRole("link", { name: "Profile", exact: true }).click();
   await expect(provider.getByRole("button", { name: "Save profile" })).toBeEnabled();
-  await provider.screenshot({ path: test.info().outputPath("provider-desktop.png"), fullPage: true, caret: "initial" });
-  await expect(customer.locator("#requests li").filter({ hasText: description })).toBeVisible();
+  await expect(customer.getByRole("heading", { name: "Find home services" })).toBeVisible();
   expect(await customer.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  expect(await customer.locator("#inbox li a").evaluateAll((links) => links.every((link) => link.scrollWidth <= link.clientWidth))).toBe(true);
-  await customer.screenshot({ path: test.info().outputPath("customer-mobile.png"), fullPage: true, caret: "initial" });
 });
 
 test("an open admin dashboard receives submissions and providers can resubmit rejected reviews", async ({ browser, request }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const provider = await browser.newPage();
   const admin = await browser.newPage();
   const id = Date.now();
   const name = `Provider review ${id}`;
   await signInAdmin(admin, request);
   await signUp(provider, name, `review-${id}@example.test`, "Provider");
-  await setProfile(provider, "1 Original Provider Road", true);
+  await onboardProvider(provider, "1 Original Provider Road", "Cleaning");
+  await provider.getByRole("link", { name: "Profile", exact: true }).click();
 
   const profile = admin.locator("#profiles li").filter({ hasText: name });
   await expect(profile).toBeVisible();
   await profile.getByLabel("Reason for rejection").fill("Update the address to your current office.");
   await profile.getByRole("button", { name: "Reject", exact: true }).click();
   await expect(provider.getByText("Update the address to your current office.")).toBeVisible();
-  await setProfile(provider, "2 Updated Provider Road", true);
+  await provider.getByLabel("Profile address").fill("2 Updated Provider Road");
+  await provider.getByRole("button", { name: "Save profile" }).click();
   await expect(profile.getByText("2 Updated Provider Road")).toBeVisible();
   await profile.getByRole("button", { name: "Approve profile" }).click();
 
@@ -262,15 +350,58 @@ test("an open admin dashboard receives submissions and providers can resubmit re
     await provider.locator("#offerings").getByLabel("Service", { exact: true }).selectOption({ label: "Cleaning" });
     await provider.getByRole("button", { name: "Submit offering" }).click();
   };
-  await submitOffering();
+  await provider.getByRole("link", { name: "My services" }).click();
   const offering = admin.locator("#offerings li").filter({ hasText: `Cleaning · ${name}` });
   await expect(offering).toBeVisible();
   await offering.getByLabel("Reason for rejection").fill("Check the service details before resubmitting.");
   await offering.getByRole("button", { name: "Reject", exact: true }).click();
   await expect(provider.getByText("Check the service details before resubmitting.")).toBeVisible();
   await submitOffering();
+  await expect(offering).toBeVisible();
   await offering.getByRole("button", { name: "Approve offering" }).click();
   await expect(provider.locator("#offerings li").filter({ hasText: "Cleaning" }).getByText("Approved", { exact: true })).toBeVisible();
+});
+
+test("a provider can submit multiple services and a category suggestion from a phone", async ({ page }) => {
+  test.setTimeout(65_000);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const suffix = Date.now();
+  await signUp(page, "Test Technician", `technician-${suffix}@example.test`, "Provider");
+  const next = page.getByRole("button", { name: "Continue" });
+  await page.getByLabel("Phone number").fill("invalid");
+  await next.click();
+  await expect(page.getByRole("alert")).toContainText("phone number");
+  await page.getByLabel("Phone number").fill("9876501234");
+  await next.click();
+  await page.getByLabel("Business address").fill("10 Workshop Lane");
+  await page.getByLabel("Service postal codes").fill("380001, ?");
+  await next.click();
+  await expect(page.getByRole("alert")).toContainText("valid postal code");
+  await page.getByLabel("Service postal codes").fill("380001, 380002, 380001");
+  await next.click();
+  await page.getByRole("button", { name: "Carpentry", exact: true }).click();
+  await page.getByRole("button", { name: "Cleaning", exact: true }).click();
+  const suggestion = `Furniture restoration ${suffix}`;
+  await page.getByLabel("Missing a service?").fill(suggestion);
+  await expect(page.getByRole("button", { name: "Carpentry" })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await page.screenshot({ path: test.info().outputPath("provider-onboarding.png"), fullPage: true });
+  await next.click();
+  await page.getByLabel("Slot start").fill(futureSlot(1, "16:00"));
+  await page.getByLabel("Slot end").fill(futureSlot(1, "14:00"));
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  await expect(page.getByRole("alert")).toContainText("end time after");
+  await page.getByLabel("Slot end").fill(futureSlot(1, "18:00"));
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  await expect(page.getByRole("heading", { name: "Availability" })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page.getByRole("link", { name: "My services" }).click();
+  await expect(page.locator("#offerings li")).toHaveCount(2);
+  await expect(page.locator("#categories").getByText(suggestion)).toBeVisible();
+  await page.getByRole("button", { name: "Toggle navigation" }).click();
+  await page.getByRole("link", { name: "Profile", exact: true }).click();
+  await expect(page.getByLabel("Service postal codes")).toHaveValue("380001, 380002");
 });
 
 test("public signup cannot create an admin account", async ({ request }) => {
