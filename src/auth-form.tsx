@@ -7,11 +7,12 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { authRoutes, loginRoleHeader } from "@/lib/auth-routes";
+import { AuthBrandPanel } from "./auth-brand-panel";
 
 type AuthFormProps = { role: "provider"; signup?: boolean } | { role: "admin"; signup?: false };
 
 const portal = {
-  provider: { label: "Provider", description: "Manage your service requests and upcoming visits." },
+  provider: { label: "Provider" },
   admin: { label: "Admin", description: "Review provider profiles and service offerings." },
 };
 
@@ -22,11 +23,13 @@ export function AuthForm({ role, signup = false }: AuthFormProps) {
   const [message, setMessage] = useState("");
   useEffect(() => setReady(true), []);
   return (
-    <main className="grid min-h-svh grid-rows-[auto_1fr] lg:grid-cols-[minmax(20rem,2fr)_3fr] lg:grid-rows-1">
-      <aside className="flex flex-col justify-between gap-8 bg-primary px-7 py-8 text-primary-foreground lg:px-14 lg:py-12">
-        <div className="flex items-center gap-2.5 text-lg font-semibold"><House size={21} aria-hidden="true" />Home Service</div>
-        <p className="hidden max-w-[20ch] text-4xl font-semibold tracking-tight lg:block">{portal[role].description}</p>
-      </aside>
+    <main className="grid min-h-svh grid-rows-[auto_1fr] lg:grid-cols-[minmax(20rem,4fr)_4fr] lg:grid-rows-1">
+      {role === "provider" ? <AuthBrandPanel role="provider" /> : (
+        <aside className="flex flex-col justify-between gap-8 bg-primary px-7 py-8 text-primary-foreground lg:px-14 lg:py-12">
+          <div className="flex items-center gap-2.5 text-lg font-semibold"><House size={21} aria-hidden="true" />Home Service</div>
+          <p className="hidden max-w-[20ch] text-4xl font-semibold tracking-tight lg:block">{portal.admin.description}</p>
+        </aside>
+      )}
       <div className="flex items-start justify-center px-6 py-10 sm:py-16 lg:items-center">
         <section className="w-full max-w-sm" aria-labelledby="auth-title">
           <h1 id="auth-title" className="text-3xl font-semibold tracking-tight">{signup ? `Create a ${role} account` : `${portal[role].label} sign in`}</h1>

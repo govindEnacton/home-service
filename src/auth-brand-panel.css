@@ -1,0 +1,20 @@
+@media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
+  .auth-map-route {
+    animation: auth-draw-route 1.45s cubic-bezier(.35, 0, .23, 1) .15s backwards;
+  }
+
+  .auth-scheduled-visit {
+    animation: auth-place-visit 1.05s cubic-bezier(.22, .8, .24, 1) .18s backwards;
+  }
+
+  @keyframes auth-draw-route {
+    from { stroke-dashoffset: 100; }
+    to { stroke-dashoffset: 0; }
+  }
+
+  @keyframes auth-place-visit {
+    from { transform: translateX(-122px); opacity: .12; }
+    35% { opacity: 1; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+}

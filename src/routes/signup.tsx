@@ -9,5 +9,5 @@ export const Route = createFileRoute("/signup")({
 
 function Signup() {
   const { email, google } = Route.useRouteContext();
-  return <CustomerSignIn emailAvailable={email} google={google} signup />;
+  return <CustomerSignIn emailAvailable={email} google={google} />;
 }

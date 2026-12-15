@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRight, House } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
+import { AuthBrandPanel } from "./auth-brand-panel";
 
 const googleErrors: Record<string, string> = {
   account_not_linked: "Sign in with an email code once to verify your existing account. Then you can use Google with the same email.",
@@ -13,8 +14,8 @@ const googleErrors: Record<string, string> = {
   google_email_unverified: "Choose a Google account with a verified email, or continue with email.",
 };
 
-export function CustomerSignIn({ emailAvailable, google, error, signup = false }: {
-  emailAvailable: boolean; google: boolean; error?: string; signup?: boolean;
+export function CustomerSignIn({ emailAvailable, google, error }: {
+  emailAvailable: boolean; google: boolean; error?: string;
 }) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
@@ -89,15 +90,12 @@ export function CustomerSignIn({ emailAvailable, google, error, signup = false }
   }
 
   const form = (
-    <section
-      className={signup ? "grid w-full max-w-sm gap-6" : "mx-auto grid w-full max-w-sm gap-6 px-5 py-12 sm:py-24"}
-      aria-labelledby="customer-sign-in"
-    >
+    <section className="grid w-full max-w-sm gap-6" aria-labelledby="customer-sign-in">
       <div>
-        <h1 id="customer-sign-in" className="text-3xl font-semibold tracking-tight">{sent ? "Check your email" : signup ? "Create your account" : "Sign in or create an account"}</h1>
-        <p className="mt-2 wrap-anywhere text-sm text-muted-foreground">
-          {sent ? <>Enter the 6-digit sign-in code for <strong>{email.trim()}</strong>. It expires in 5 minutes.</> : "Continue to find and book home services."}
-        </p>
+        <h1 id="customer-sign-in" className="text-3xl font-semibold tracking-tight">{sent ? "Check your email" : "Continue to Home Service"}</h1>
+        {sent && <p className="mt-2 wrap-anywhere text-sm text-muted-foreground">
+          Enter the 6-digit sign-in code for <strong>{email.trim()}</strong>. It expires in 5 minutes.
+        </p>}
       </div>
       {google && !sent && <div className="space-y-4">
         <Button type="button" variant="outline" size="lg" className="w-full" disabled={!ready || busy} onClick={async () => {
@@ -141,28 +139,12 @@ export function CustomerSignIn({ emailAvailable, google, error, signup = false }
     </section>
   );
 
-  if (signup) {
-    return (
-      <main className="grid min-h-svh grid-rows-[auto_1fr] bg-background lg:grid-cols-[minmax(20rem,2fr)_3fr] lg:grid-rows-1">
-        <aside className="flex flex-col justify-between gap-8 bg-primary px-7 py-8 text-primary-foreground lg:px-14 lg:py-12">
-          <div className="flex items-center gap-2.5 text-lg font-semibold">
-            <House size={21} aria-hidden="true" />Home Service
-          </div>
-          <p className="hidden max-w-[20ch] text-4xl font-semibold tracking-tight lg:block">Find a provider and book help around the home.</p>
-        </aside>
-        <div className="flex items-start justify-center px-6 py-10 sm:py-16 lg:items-center">
-          {form}
-        </div>
-      </main>
-    );
-  }
-
   return (
-    <main className="min-h-svh bg-background">
-      <header className="flex min-h-16 items-center gap-2 border-b bg-card px-5 font-semibold sm:px-9">
-        <House className="size-5" aria-hidden="true" />Home Service
-      </header>
-      {form}
+    <main className="grid min-h-svh grid-rows-[auto_1fr] bg-background lg:grid-cols-[minmax(20rem,4fr)_4fr] lg:grid-rows-1">
+      <AuthBrandPanel role="customer" />
+      <div className="flex items-start justify-center px-6 py-10 sm:py-16 lg:items-center">
+        {form}
+      </div>
     </main>
   );
 }

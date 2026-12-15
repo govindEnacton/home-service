@@ -60,7 +60,7 @@ test("one email-code screen creates a customer and returns them to the same acco
   const email = `customer-${randomUUID()}@example.test`;
   await page.goto("/signup");
   await expect(page).toHaveURL(/\/signup$/);
-  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Continue to Home Service", exact: true })).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);
   const code = await requestCode(page, email, "/signup");
   await page.getByLabel("Sign-in code").fill(code === "000000" ? "111111" : "000000");
@@ -77,6 +77,7 @@ test("one email-code screen creates a customer and returns them to the same acco
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Continue to Home Service", exact: true })).toBeVisible();
   await submitCode(page, await requestCode(page, email));
   const returned = await page.request.get("/api/auth/get-session");
   expect((await returned.json()).user.id).toBe(first.id);
