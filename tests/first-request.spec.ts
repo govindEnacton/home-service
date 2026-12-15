@@ -248,7 +248,9 @@ test("a customer and provider book, start, and complete a visit with live update
     await expired.getByRole("button", { name: "Choose another provider" }).click();
     await match.getByRole("button", { name: "Book provider" }).click();
     await expect(customer.getByLabel("Work description")).toHaveValue(expiryDetails);
+    await expect(customer.getByLabel("Job address")).toHaveValue("28 One-off Avenue");
     await customer.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(customer).not.toHaveURL(/retry=/);
 
     const firstDetails = `Competing request A ${suffix}`;
     const secondDetails = `Competing request B ${suffix}`;

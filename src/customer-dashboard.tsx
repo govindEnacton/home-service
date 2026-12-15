@@ -165,7 +165,17 @@ function Overview({ workspace, search }: {
         </Card>
       </aside>
     </div>
-    <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) setSelected(undefined); }}>
+    <Sheet open={Boolean(selected)} onOpenChange={(open) => {
+      if (open) return;
+      setSelected(undefined);
+      if (search.retry) {
+        void navigate({
+          search: (current) => ({ ...current, retry: undefined }),
+          replace: true,
+          resetScroll: false,
+        });
+      }
+    }}>
       <SheetContent className="w-full overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-md" onCloseAutoFocus={(event) => {
         if (trigger.current?.isConnected) {
           event.preventDefault();
