@@ -59,9 +59,10 @@ test("one email-code screen creates a customer and returns them to the same acco
   test.setTimeout(60_000);
   const email = `customer-${randomUUID()}@example.test`;
   await page.goto("/signup");
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/signup$/);
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);
-  const code = await requestCode(page, email);
+  const code = await requestCode(page, email, "/signup");
   await page.getByLabel("Sign-in code").fill(code === "000000" ? "111111" : "000000");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("code didn’t match");
@@ -124,7 +125,7 @@ test("an existing customer keeps their profile when they switch from password to
     await submitCode(page, await requestCode(page, email));
     const current = await page.request.get("/api/auth/get-session");
     expect((await current.json()).user).toMatchObject({ id: legacy.id, name: "Existing customer", emailVerified: true });
-    await page.goto("/dashboard?view=profile");
+    await page.getByRole("link", { name: "Profile", exact: true }).click();
     await expect(page.getByLabel("Profile address")).toHaveValue("10 Existing Lane");
     await expect(page.getByLabel("Phone number")).toHaveValue("9876543210");
     await expect(database`select id from account where user_id = ${legacy.id} and provider_id = 'credential'`).resolves.toHaveLength(0);

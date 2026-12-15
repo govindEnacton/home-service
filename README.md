@@ -13,7 +13,7 @@ Providers sign in at `/provider/login` and register at `/provider/signup`.
 
 ### Customer sign-in
 
-Set `RESEND_API_KEY` and `AUTH_FROM_EMAIL` in `.env` to enable email sign-in codes. Use a sender on a domain authenticated in Resend, such as `Home Service <signin@example.com>`. Customers use `/login` for both signup and sign-in. Old `/signup` links redirect there.
+Set `RESEND_API_KEY` and `AUTH_FROM_EMAIL` in `.env` to enable email sign-in codes. Use a sender on a domain authenticated in Resend, such as `Home Service <signin@example.com>`. Customers can open `/signup` to create an account or `/login` to sign in. Both pages use the same passwordless flow.
 
 Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to add **Continue with Google**. Register `http://localhost:3000/api/auth/callback/google` in the Google OAuth client for local development and register the matching callback on your deployed origin. An existing customer with an unverified email uses an email code first, which preserves their account and removes the old password.
 

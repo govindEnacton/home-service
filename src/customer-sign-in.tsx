@@ -13,7 +13,9 @@ const googleErrors: Record<string, string> = {
   google_email_unverified: "Choose a Google account with a verified email, or continue with email.",
 };
 
-export function CustomerSignIn({ emailAvailable, google, error }: { emailAvailable: boolean; google: boolean; error?: string }) {
+export function CustomerSignIn({ emailAvailable, google, error, signup = false }: {
+  emailAvailable: boolean; google: boolean; error?: string; signup?: boolean;
+}) {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
@@ -39,6 +41,10 @@ export function CustomerSignIn({ emailAvailable, google, error }: { emailAvailab
   }, [sent, busy, message]);
 
   async function sendCode() {
+    if (!emailAvailable) {
+      setMessage("This app needs a configured email sender before it can send sign-in codes.");
+      return;
+    }
     setBusy(true);
     setMessage("");
     setNotice("");
@@ -88,7 +94,7 @@ export function CustomerSignIn({ emailAvailable, google, error }: { emailAvailab
     </header>
     <section className="mx-auto grid w-full max-w-sm gap-6 px-5 py-12 sm:py-24" aria-labelledby="customer-sign-in">
       <div>
-        <h1 id="customer-sign-in" className="text-3xl font-semibold tracking-tight">{sent ? "Check your email" : "Sign in or create an account"}</h1>
+        <h1 id="customer-sign-in" className="text-3xl font-semibold tracking-tight">{sent ? "Check your email" : signup ? "Create your account" : "Sign in or create an account"}</h1>
         <p className="mt-2 wrap-anywhere text-sm text-muted-foreground">
           {sent ? <>Enter the 6-digit sign-in code for <strong>{email.trim()}</strong>. It expires in 5 minutes.</> : "Continue to find and book home services."}
         </p>
@@ -107,7 +113,7 @@ export function CustomerSignIn({ emailAvailable, google, error }: { emailAvailab
         }}>Continue with Google</Button>
         {emailAvailable && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="flex-1 border-t" />or<span className="flex-1 border-t" /></div>}
       </div>}
-      {emailAvailable && <form method="post" onSubmit={(event) => void submit(event)}>
+      {(emailAvailable || !google) && <form method="post" onSubmit={(event) => void submit(event)}>
         <fieldset disabled={!ready || busy}>
           <FieldGroup className="gap-4">
             {sent ? <Field key="code">
@@ -123,7 +129,6 @@ export function CustomerSignIn({ emailAvailable, google, error }: { emailAvailab
         </fieldset>
       </form>}
       {message && <Alert variant="destructive"><AlertDescription>{message}</AlertDescription></Alert>}
-      {!emailAvailable && !google && <Alert><AlertDescription>Customer sign-in is temporarily unavailable. Please try again later.</AlertDescription></Alert>}
       {sent && <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="link" className="px-0" disabled={busy} onClick={() => {
           setSent(false);

@@ -13,8 +13,8 @@ export async function receivedCode(email: string) {
   return code!;
 }
 
-export async function requestCode(page: Page, email: string) {
-  await page.goto("/login");
+export async function requestCode(page: Page, email: string, path: "/login" | "/signup" = "/login") {
+  await page.goto(path);
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByRole("button", { name: "Continue with email" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible({ timeout: 20_000 });
