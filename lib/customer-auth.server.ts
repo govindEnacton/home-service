@@ -28,7 +28,28 @@ export async function sendCustomerCode(email: string, code: string) {
       from,
       to: email,
       subject: "Your Home Service sign-in code",
-      text: `oyy taru otp aa che , joi le and manne ke kevu lage che ${code}. It expires in 5 minutes. If you didn’t request a code, you can ignore this email.`,
+      text: `Your Home Service sign-in code is ${code}. Enter it on the sign-in page within 5 minutes.\n\nKeep this code private. If you didn’t request it, you can ignore this email.`,
+      html: `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Home Service sign-in code</title></head>
+<body style="margin:0;background:#f5f5f5;color:#171717;font-family:Arial,Helvetica,sans-serif;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">Use your one-time code to sign in to Home Service. It expires in 5 minutes.</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+    <tr><td align="center" style="padding:28px 12px;">
+      <table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;text-align:left;">
+        <tr><td bgcolor="#171717" style="padding:18px 24px;border-radius:12px 12px 0 0;color:#ffffff;font-size:18px;font-weight:bold;">Home Service</td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:28px 24px;border:1px solid #dedede;border-top:0;border-radius:0 0 12px 12px;">
+          <h1 style="margin:0 0 10px;font-size:26px;line-height:32px;">Your sign-in code</h1>
+          <p style="margin:0 0 22px;font-size:16px;line-height:24px;">Enter this code on the Home Service sign-in page.</p>
+          <p dir="ltr" style="margin:0;padding:16px 8px;background:#f5f5f5;border:1px solid #dedede;border-radius:8px;text-align:center;font:bold 34px/42px 'Courier New',monospace;letter-spacing:4px;">${code}</p>
+          <p style="margin:10px 0 24px;color:#525252;font-size:14px;line-height:21px;">Expires in <strong>5 minutes</strong>.</p>
+          <p style="margin:0;padding-top:16px;border-top:1px solid #dedede;color:#525252;font-size:14px;line-height:21px;">Keep this code private. If you didn’t request it, you can ignore this email.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`,
     });
   } catch (error) {
     const { code: smtpCode, responseCode } = (error ?? {}) as { code?: string; responseCode?: number };
