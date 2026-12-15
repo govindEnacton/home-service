@@ -50,6 +50,13 @@
       "when": 1796978589042,
       "tag": "0006_admin_profile",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797322136384,
+      "tag": "0007_customer_default_postal_code",
+      "breakpoints": true
     }
   ]
 }

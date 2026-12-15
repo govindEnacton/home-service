@@ -8,10 +8,9 @@ import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { authRoutes, loginRoleHeader } from "@/lib/auth-routes";
 
-type AuthFormProps = { role: "customer" | "provider"; signup?: boolean } | { role: "admin"; signup?: false };
+type AuthFormProps = { role: "provider"; signup?: boolean } | { role: "admin"; signup?: false };
 
 const portal = {
-  customer: { label: "Customer", description: "Find a provider and book help around the home." },
   provider: { label: "Provider", description: "Manage your service requests and upcoming visits." },
   admin: { label: "Admin", description: "Review provider profiles and service offerings." },
 };

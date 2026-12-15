@@ -10,7 +10,6 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTi
 import { DashboardShell } from "./dashboard-shell";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionForm, formValue } from "./action-form";
-import { CustomerSetup, ProfileChecklist } from "./customer-setup";
 import { formatTime, RequestList, requestStatusLabels } from "./request-list";
 import { submitRequest, type getWorkspace } from "./workspace.functions";
 
@@ -22,7 +21,7 @@ export type CustomerDashboardSearch = {
 };
 
 type CustomerWorkspace = Extract<Awaited<ReturnType<typeof getWorkspace>>, { role: "customer" }>;
-type Offering = CustomerWorkspace["matches"][number] & { serviceId: string; serviceName: string };
+type Booking = CustomerWorkspace["matches"][number] & { serviceId: string; serviceName: string; requestId: string };
 const postalPattern = "[A-Za-z0-9][A-Za-z0-9 \\-]{1,10}[A-Za-z0-9]";
 const serviceIcons = new Map([
   ["carpentry", Hammer], ["plumbing", Droplet], ["cleaning", Sparkles],
@@ -41,8 +40,6 @@ export function CustomerDashboard({ workspace, search, profileForm, signOut, sig
   signOutError: boolean;
 }) {
   const navigate = useNavigate({ from: "/dashboard" });
-  const ready = Boolean(workspace.profile?.address && workspace.viewer.phone);
-  const [setupSaved, setSetupSaved] = useState(false);
   return <DashboardShell workspace={workspace} pages={pages} view={search.view} signOut={signOut} signOutError={signOutError}>
         {search.view === "requests" ? <>
           <h1 className="text-3xl font-semibold tracking-tight">My requests</h1>
@@ -51,25 +48,21 @@ export function CustomerDashboard({ workspace, search, profileForm, signOut, sig
           }} />
         </> : search.view === "profile" ? <>
           <h1 className="text-3xl font-semibold tracking-tight">Profile</h1>
-          {ready ? <div className="max-w-xl space-y-3">
-            {setupSaved && <p role="status" className="text-sm font-medium">Profile saved.</p>}
-            {profileForm}
-          </div> : <CustomerSetup initialPhone={workspace.viewer.phone} initialAddress={workspace.profile?.address} onSave={() => setSetupSaved(true)} />}
+          <div className="max-w-xl">{profileForm}</div>
           <Button asChild variant="outline">
             <Link to="/dashboard" search={(current) => ({ ...current, view: undefined })}>Back to overview</Link>
           </Button>
-        </> : <Overview workspace={workspace} search={search} ready={ready} />}
+        </> : <Overview workspace={workspace} search={search} />}
   </DashboardShell>;
 }
 
-function Overview({ workspace, search, ready }: {
+function Overview({ workspace, search }: {
   workspace: CustomerWorkspace;
   search: CustomerDashboardSearch;
-  ready: boolean;
 }) {
   const navigate = useNavigate({ from: "/dashboard" });
   const [searching, setSearching] = useState(false);
-  const [selected, setSelected] = useState<Offering>();
+  const [selected, setSelected] = useState<Booking>();
   const trigger = useRef<HTMLButtonElement>(null);
   const postalField = useRef<HTMLInputElement>(null);
   const service = workspace.catalog.find((item) => item.id === search.serviceId);
@@ -92,9 +85,8 @@ function Overview({ workspace, search, ready }: {
       <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Find home services</h1>
       <p className="mt-2 text-sm text-muted-foreground sm:text-base">Choose a service to find approved providers in your area.</p>
     </div>
-    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_17rem] xl:grid-rows-[auto_1fr]">
-      {!ready && <div className="xl:col-start-2 xl:row-start-1"><ProfileChecklist phone={workspace.viewer.phone} address={workspace.profile?.address} /></div>}
-      <section id="discovery" className="min-w-0 space-y-6 xl:col-start-1 xl:row-start-1 xl:row-span-2" aria-labelledby="services" aria-busy={searching}>
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
+      <section id="discovery" className="min-w-0 space-y-6" aria-labelledby="services" aria-busy={searching}>
         <Card size="sm">
           <CardContent>
             <form className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => {
@@ -103,7 +95,7 @@ function Overview({ workspace, search, ready }: {
             }}>
               <Field>
                 <FieldLabel htmlFor="search-postal">Job postal code</FieldLabel>
-                <Input key={search.postalCode} ref={postalField} id="search-postal" name="postalCode" defaultValue={search.postalCode} pattern={postalPattern} maxLength={12} placeholder="Enter postal code" required />
+                <Input key={search.postalCode} ref={postalField} id="search-postal" name="postalCode" defaultValue={search.postalCode ?? workspace.profile?.postalCode ?? ""} pattern={postalPattern} maxLength={12} placeholder="Enter postal code" required />
               </Field>
               <Button disabled={searching}><Search aria-hidden="true" />{searching ? "Updating…" : service ? "Find providers" : "Set postal code"}</Button>
             </form>
@@ -149,7 +141,7 @@ function Overview({ workspace, search, ready }: {
                   </p>
                   <Button type="button" variant="outline" className="w-full justify-between" onClick={(event) => {
                     trigger.current = event.currentTarget;
-                    setSelected({ ...match, serviceId: service.id, serviceName: service.name });
+                    setSelected({ ...match, serviceId: service.id, serviceName: service.name, requestId: crypto.randomUUID() });
                   }}>Book provider <ArrowRight aria-hidden="true" /></Button>
                 </CardContent>
               </Card>
@@ -157,7 +149,7 @@ function Overview({ workspace, search, ready }: {
           </ul>
         </div>}
       </section>
-      <aside aria-label="Request summary" className={ready ? "xl:col-start-2 xl:row-start-1" : "xl:col-start-2 xl:row-start-2"}>
+      <aside aria-label="Request summary">
         <Card size="sm">
           <CardHeader><CardTitle><h2>My requests</h2></CardTitle></CardHeader>
           <CardContent className="space-y-3">
@@ -186,33 +178,42 @@ function Overview({ workspace, search, ready }: {
             <SheetDescription>{selected.serviceName} · The provider will respond and propose a time.</SheetDescription>
           </SheetHeader>
           <div className="px-5 pb-5">
-            {ready ? <ActionForm onAction={async (form) => {
-              await submitRequest({ data: { serviceId: selected.serviceId, providerId: selected.providerId,
-                postalCode: formValue(form, "postalCode"), address: formValue(form, "address"), description: formValue(form, "description") } });
+            <ActionForm onAction={async (form) => {
+              await submitRequest({ data: {
+                requestId: selected.requestId, serviceId: selected.serviceId, providerId: selected.providerId,
+                name: formValue(form, "name"), phone: formValue(form, "phone"),
+                postalCode: formValue(form, "postalCode"), address: formValue(form, "address"),
+                description: formValue(form, "description"), saveDefault: form.has("saveDefault"),
+              } });
               setSelected(undefined);
               await navigate({ search: (current) => ({ ...current, view: "requests", retry: undefined }) });
             }}>
-              {(busy) => <FieldGroup>
-                <Field><FieldLabel htmlFor="booking-postal">Job postal code</FieldLabel>
-                  <Input id="booking-postal" name="postalCode" defaultValue={search.postalCode} pattern={postalPattern} maxLength={12} required />
+              {(busy) => <fieldset disabled={busy}><FieldGroup className="gap-3">
+                <Field><FieldLabel htmlFor="booking-name">Full name</FieldLabel>
+                  <Input id="booking-name" name="name" defaultValue={workspace.viewer.name} autoComplete="name" maxLength={100} required />
+                </Field>
+                <Field><FieldLabel htmlFor="booking-phone">Phone number</FieldLabel>
+                  <Input id="booking-phone" name="phone" defaultValue={workspace.viewer.phone ?? ""} type="tel" autoComplete="tel" maxLength={24} required />
                 </Field>
                 <Field><FieldLabel htmlFor="job-address">Job address</FieldLabel>
-                  <Input id="job-address" name="address" defaultValue={retry?.address ?? workspace.profile?.address} maxLength={400} required />
+                  <Input id="job-address" name="address" defaultValue={retry?.address ?? workspace.profile?.address} autoComplete="street-address" maxLength={400} required />
                 </Field>
+                <Field><FieldLabel htmlFor="booking-postal">Job postal code</FieldLabel>
+                  <Input id="booking-postal" name="postalCode" defaultValue={search.postalCode} autoComplete="postal-code" pattern={postalPattern} maxLength={12} required />
+                </Field>
+                {workspace.profile?.address && <Field orientation="horizontal">
+                  <Input id="save-default" name="saveDefault" type="checkbox" className="size-4 min-h-0 shrink-0 p-0" />
+                  <FieldLabel htmlFor="save-default">Save this as my default address</FieldLabel>
+                </Field>}
                 <Field><FieldLabel htmlFor="description">Work description</FieldLabel>
                   <Textarea id="description" name="description" defaultValue={retry?.description} maxLength={1000} required />
                 </Field>
                 <div className="flex flex-wrap gap-2">
-                  <Button disabled={busy}>{busy ? "Sending…" : "Send request"}</Button>
-                  <SheetClose asChild><Button type="button" variant="ghost" disabled={busy}>Cancel</Button></SheetClose>
+                  <Button>{busy ? "Sending…" : "Send request"}</Button>
+                  <SheetClose asChild><Button type="button" variant="ghost">Cancel</Button></SheetClose>
                 </div>
-              </FieldGroup>}
-            </ActionForm> : <div className="space-y-3">
-              <p className="text-muted-foreground">Add your phone number and address before sending your first request.</p>
-              <SheetClose asChild><Button asChild>
-                <Link to="/dashboard" search={(current) => ({ ...current, view: "profile" })}>Complete your profile</Link>
-              </Button></SheetClose>
-            </div>}
+              </FieldGroup></fieldset>}
+            </ActionForm>
           </div>
         </>}
       </SheetContent>

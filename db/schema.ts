@@ -25,6 +25,7 @@ export const customerProfile = pgTable(
     userId: uuid("user_id").primaryKey(),
     role: userRole("role").default("customer").notNull(),
     address: text("address").notNull(),
+    postalCode: text("postal_code"),
   },
   (table) => [
     foreignKey({

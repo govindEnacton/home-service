@@ -59,7 +59,7 @@ function Navigation({ view, name, role, pages }: { view?: DashboardView; name: s
 export function DashboardShell({ workspace, pages, view, signOut, signOutError, children }: ShellProps) {
   const provider = workspace.role === "provider";
   return <SidebarProvider style={provider ? { "--sidebar-width": "13.875rem" } as CSSProperties : undefined}>
-    <Navigation name={workspace.viewer.name} role={workspace.role} pages={pages} view={view} />
+    <Navigation name={workspace.viewer.name || "Customer account"} role={workspace.role} pages={pages} view={view} />
     <SidebarInset className="min-w-0 bg-background">
       <header className="sticky top-0 z-20 flex min-h-15 items-center justify-between gap-2 border-b bg-card px-4 sm:px-6">
         <div className="flex items-center gap-2">

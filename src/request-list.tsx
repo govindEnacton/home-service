@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { ActionForm, formValue } from "./action-form";
 import { actOnRequest, getStartCode, type getWorkspace } from "./workspace.functions";
 import type { RequestAction } from "./workflow.server";
@@ -15,6 +15,8 @@ export const requestStatusLabels = {
   pending: "Pending", accepted: "Accepted", declined: "Declined", expired: "Expired",
   cancelled: "Cancelled", in_progress: "In Progress", completed: "Completed", ended_early: "Ended Early",
 };
+const slotDay = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const slotTime = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
 const formatter = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 export const formatTime = (value: Date | string) => formatter.format(new Date(value));
 
@@ -77,6 +79,15 @@ function RequestActions({ request, provider, slots, now }: { request: Request; p
   const held = request.visit && !request.visit.confirmedAt && request.visit.holdUntil.getTime() > now;
   const confirmed = Boolean(request.visit?.confirmedAt);
   const available = slots.filter((slot) => !slot.reserved && slot.startsAt.getTime() > now);
+  const slotsByDay = new Map<string, Slot[]>();
+  if (provider && (pending || (accepted && !confirmed && !held))) {
+    for (const slot of available) {
+      const day = slotDay.format(slot.startsAt);
+      const windows = slotsByDay.get(day);
+      if (windows) windows.push(slot);
+      else slotsByDay.set(day, [slot]);
+    }
+  }
   const send = (action: RequestAction, extra?: { slotStart?: string; reason?: string; code?: string }) => actOnRequest({ data: { requestId: request.id, action, ...extra } });
   return <>
     {provider && (pending || (accepted && !confirmed && !held)) && <>
@@ -84,7 +95,12 @@ function RequestActions({ request, provider, slots, now }: { request: Request; p
         {(busy) => <div className="flex flex-wrap items-end gap-2">
           <Field className="w-auto max-w-full"><FieldLabel htmlFor={`${id}-slot`}>Visit slot</FieldLabel>
             <NativeSelect id={`${id}-slot`} name="slot" defaultValue="" required><NativeSelectOption value="" disabled>Choose an available slot</NativeSelectOption>
-              {available.map((slot) => <NativeSelectOption key={slot.startsAt.toISOString()} value={slot.startsAt.toISOString()}>{formatTime(slot.startsAt)} – {formatTime(slot.endsAt)}</NativeSelectOption>)}
+              {[...slotsByDay].map(([day, windows]) => <NativeSelectOptGroup key={day} label={day}>
+                {windows.map((slot) => {
+                  const end = slotDay.format(slot.endsAt) === day ? slotTime.format(slot.endsAt) : formatTime(slot.endsAt);
+                  return <NativeSelectOption key={slot.startsAt.toISOString()} value={slot.startsAt.toISOString()}>{slotTime.format(slot.startsAt)} – {end}</NativeSelectOption>;
+                })}
+              </NativeSelectOptGroup>)}
             </NativeSelect>
           </Field><Button disabled={busy}>{pending ? "Accept and propose" : "Propose another time"}</Button>
         </div>}

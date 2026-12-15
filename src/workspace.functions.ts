@@ -112,7 +112,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
     }
 
     const [profiles, requests, matches] = await Promise.all([
-      db.select({ address: customerProfile.address }).from(customerProfile).where(eq(customerProfile.userId, account.id)),
+      db.select({ address: customerProfile.address, postalCode: customerProfile.postalCode }).from(customerProfile).where(eq(customerProfile.userId, account.id)),
       requestsFor(account.id, false),
       data.serviceId && data.postalCode
         ? discoverableOfferings(db, data.serviceId, data.postalCode).orderBy(asc(user.name))
@@ -122,16 +122,19 @@ export const getWorkspace = createServerFn({ method: "GET" })
   });
 
 export const saveProfile = createServerFn({ method: "POST" })
-  .validator(z.object({ address: text(400), phone: phoneNumber, postalCodes: z.array(postalCode).max(25).default([]) }))
+  .validator(z.object({ address: text(400), phone: phoneNumber, name: text(100).optional(), postalCode: postalCode.nullable().optional(),
+    postalCodes: z.array(postalCode).max(25).default([]) }))
   .handler(async ({ data }) => {
     const account = await requireUser();
     if (account.role === "admin") throw new Response("Forbidden", { status: 403 });
     if (account.role === "provider" && data.postalCodes.length === 0) throw new Error("Enter at least one postal code you serve.");
     await db.transaction(async (transaction) => {
-      await transaction.update(user).set({ phone: data.phone }).where(eq(user.id, account.id));
+      await transaction.update(user).set({ phone: data.phone, name: account.role === "customer" ? data.name : undefined })
+        .where(eq(user.id, account.id));
       if (account.role === "customer") {
-        await transaction.insert(customerProfile).values({ userId: account.id, address: data.address })
-          .onConflictDoUpdate({ target: customerProfile.userId, set: { address: data.address } });
+        const location = { address: data.address, postalCode: data.postalCode };
+        await transaction.insert(customerProfile).values({ userId: account.id, ...location })
+          .onConflictDoUpdate({ target: customerProfile.userId, set: location });
         return;
       }
       const [previous] = await transaction.select({ approval: serviceProvider.approval }).from(serviceProvider)
@@ -208,20 +211,36 @@ export const reviewProvider = createServerFn({ method: "POST" })
   });
 
 export const submitRequest = createServerFn({ method: "POST" })
-  .validator(z.object({ serviceId: uuid, providerId: uuid, postalCode, address: text(400), description: text(1000) }))
+  .validator(z.object({
+    requestId: uuid, serviceId: uuid, providerId: uuid, postalCode, address: text(400),
+    description: text(1000), name: text(100), phone: phoneNumber, saveDefault: z.boolean(),
+  }))
   .handler(async ({ data }) => {
     const customer = await requireUser("customer");
-    if (!customer.phone) throw new Error("Add a phone number before sending a request.");
-    await db.transaction(async (transaction) => {
-      const [profile] = await transaction.select({ id: customerProfile.userId }).from(customerProfile).where(eq(customerProfile.userId, customer.id));
-      if (!profile) throw new Error("Save your profile before sending a request.");
-      const [offering] = await discoverableOfferings(transaction, data.serviceId, data.postalCode, data.providerId)
+    const { requestId, name, phone, saveDefault, ...job } = data;
+    return db.transaction(async (transaction) => {
+      // Serialize retries and profile changes for the same customer.
+      await transaction.select({ id: user.id }).from(user).where(eq(user.id, customer.id)).for("update");
+      const [existing] = await transaction.select({ id: serviceRequest.id }).from(serviceRequest)
+        .where(and(eq(serviceRequest.id, requestId), eq(serviceRequest.customerId, customer.id)));
+      if (existing) return existing;
+
+      const [offering] = await discoverableOfferings(transaction, job.serviceId, job.postalCode, job.providerId)
         .for("share", { of: [providerService, serviceProvider, providerServiceArea] });
       if (!offering) throw new Error("This provider is no longer available for that service and postal code.");
-      const [request] = await transaction.insert(serviceRequest).values({ ...data, customerId: customer.id,
-        responseDeadline: sql`now() + interval '24 hours'`,
-      }).returning({ id: serviceRequest.id });
-      await notify(transaction, data.providerId, "You received a new service request.", request.id);
+
+      await transaction.update(user).set({ name, phone }).where(eq(user.id, customer.id));
+      const location = { address: job.address, postalCode: job.postalCode };
+      const profile = transaction.insert(customerProfile).values({ userId: customer.id, ...location });
+      if (saveDefault) await profile.onConflictDoUpdate({ target: customerProfile.userId, set: location });
+      else await profile.onConflictDoNothing({ target: customerProfile.userId });
+
+      const [request] = await transaction.insert(serviceRequest).values({
+        ...job, id: requestId, customerId: customer.id, responseDeadline: sql`now() + interval '24 hours'`,
+      }).onConflictDoNothing({ target: serviceRequest.id }).returning({ id: serviceRequest.id });
+      if (!request) throw new Error("Couldn’t send this request. Close the form and try again.");
+      await notify(transaction, job.providerId, "You received a new service request.", request.id);
+      return request;
     });
   });
 

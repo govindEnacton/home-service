@@ -1,0 +1,1 @@
+ALTER TABLE "customer_profile" ADD COLUMN "postal_code" text;

@@ -1,50 +1,142 @@
+import { requestCode, submitCode } from "./support/customer-auth";
+import { randomInt, randomUUID } from "node:crypto";
+import postgres from "postgres";
 import { expect, test } from "@playwright/test";
 import { authRoutes } from "../lib/auth-routes";
 
 const password = "a-long-test-password";
 
-for (const role of ["customer", "provider"] as const) {
-  test(`${role} accounts sign in through their own page`, async ({ page, request }) => {
-    test.setTimeout(60_000);
-    const { login, signup } = authRoutes[role];
-    const otherLogin = authRoutes[role === "customer" ? "provider" : "customer"].login;
-    const email = `signin-${role}-${Date.now()}@example.test`;
-    const registration = await request.post("/api/auth/sign-up/email", {
-      data: { name: "Test account", email, password, role },
-    });
-    expect(registration.ok()).toBe(true);
+test.beforeEach(async ({ context }) => {
+  // The isolated test server would otherwise count every browser as localhost.
+  await context.setExtraHTTPHeaders({ "x-forwarded-for": `10.${randomInt(256)}.${randomInt(256)}.${randomInt(256)}` });
+});
 
-    for (const path of [otherLogin, login]) {
-      await page.goto(path);
-      await expect(page.getByRole("radio")).toHaveCount(0);
-      await page.getByLabel("Email", { exact: true }).fill(email);
-      await page.getByLabel("Password", { exact: true }).fill(password);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
-
-      if (path === otherLogin) {
-        await expect(page.getByRole("alert")).toContainText(`Use ${login} to sign in`);
-        await page.goto("/dashboard");
-        await expect(page).toHaveURL(/\/login$/);
-      } else {
-        await expect(page).toHaveURL(/\/dashboard$/);
-        await expect(page.getByRole("heading", { name: role === "customer" ? "Find home services" : "Set up your provider account" })).toBeVisible();
-      }
-    }
-
-    await page.goBack();
-    await expect(page).toHaveURL(/\/dashboard$/);
-
-    for (const path of Object.values(authRoutes).flatMap((routes) => Object.values(routes))) {
-      await page.goto(path);
-      await expect(page).toHaveURL(/\/dashboard$/);
-    }
-
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page).toHaveURL(new RegExp(`${login}$`));
-    const signupLink = page.getByRole("link", { name: "Create an account" });
-    await expect(signupLink).toHaveAttribute("href", signup);
-    await signupLink.click();
-    await expect(page).toHaveURL(new RegExp(`${signup}$`));
-    await expect(page.getByRole("heading", { name: `Create a ${role} account` })).toBeVisible();
+test("providers sign in through their own page", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const { login, signup } = authRoutes.provider;
+  const otherLogin = authRoutes.admin.login;
+  const email = `signin-provider-${Date.now()}@example.test`;
+  const registration = await request.post("/api/auth/sign-up/email", {
+    data: { name: "Test account", email, password, role: "provider" },
   });
-}
+  expect(registration.ok()).toBe(true);
+
+  for (const path of [otherLogin, login]) {
+    await page.goto(path);
+    await expect(page.getByRole("radio")).toHaveCount(0);
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    if (path === otherLogin) {
+      await expect(page.getByRole("alert")).toContainText(`Use ${login} to sign in`);
+      await page.goto("/dashboard");
+      await expect(page).toHaveURL(/\/login$/);
+    } else {
+      await expect(page).toHaveURL(/\/dashboard$/);
+      await expect(page.getByRole("heading", { name: "Set up your provider account" })).toBeVisible();
+    }
+  }
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  for (const path of Object.values(authRoutes).flatMap((routes) => Object.values(routes))) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/dashboard$/);
+  }
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(new RegExp(`${login}$`));
+  const signupLink = page.getByRole("link", { name: "Create an account" });
+  await expect(signupLink).toHaveAttribute("href", signup);
+  await signupLink.click();
+  await expect(page).toHaveURL(new RegExp(`${signup}$`));
+  await expect(page.getByRole("heading", { name: `Create a provider account` })).toBeVisible();
+});
+
+test("one email-code screen creates a customer and returns them to the same account", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const email = `customer-${randomUUID()}@example.test`;
+  await page.goto("/signup");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByLabel("Password")).toHaveCount(0);
+  const code = await requestCode(page, email);
+  await page.getByLabel("Sign-in code").fill(code === "000000" ? "111111" : "000000");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("code didn’t match");
+  await submitCode(page, code);
+  const signedIn = await page.request.get("/api/auth/get-session");
+  const first = (await signedIn.json()).user;
+  expect(first).toMatchObject({ role: "customer", email, emailVerified: true });
+
+  const reused = await request.post("/api/auth/sign-in/email-otp", { data: { email, otp: code } });
+  expect(reused.ok()).toBe(false);
+  await page.goto("/signup");
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await submitCode(page, await requestCode(page, email));
+  const returned = await page.request.get("/api/auth/get-session");
+  expect((await returned.json()).user.id).toBe(first.id);
+});
+
+test("Google sign-in starts the OAuth redirect from the customer screen", async ({ page }) => {
+  await page.goto("/login");
+  await page.route("https://accounts.google.com/**", (route) => route.fulfill({ status: 200, body: "Google test redirect" }));
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await page.waitForURL((url) => url.hostname === "accounts.google.com");
+  const google = new URL(page.url());
+  expect(google.searchParams.get("client_id")).toBe("playwright-google-client");
+  expect(google.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:4177/api/auth/callback/google");
+  expect(google.searchParams.get("state")).toBeTruthy();
+});
+
+test("customer codes cannot change a provider's account or credential", async ({ request, baseURL }) => {
+  const email = `provider-${randomUUID()}@example.test`;
+  const registered = await request.post("/api/auth/sign-up/email", {
+    data: { name: "Test provider", email, password, role: "provider" },
+  });
+  expect(registered.ok()).toBe(true);
+  const headers = { Origin: baseURL! };
+  const sent = await request.post("/api/auth/email-otp/send-verification-otp", { data: { email, type: "sign-in" }, headers });
+  expect(sent.ok()).toBe(true);
+  const attempted = await request.post("/api/auth/sign-in/email-otp", { data: { email, otp: "000000" }, headers });
+  expect(attempted.ok()).toBe(false);
+  const provider = await request.post("/api/auth/sign-in/email", {
+    headers: { ...headers, "x-home-service-login-role": "provider" }, data: { email, password },
+  });
+  expect(provider.ok()).toBe(true);
+  expect((await provider.json()).user).toMatchObject({ role: "provider", emailVerified: false });
+});
+
+test("an existing customer keeps their profile when they switch from password to email code", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const email = `legacy-${randomUUID()}@example.test`;
+  const database = postgres(process.env.TEST_DATABASE_URL!);
+  try {
+    const [legacy] = await database`insert into "user" (name, email, phone)
+      values ('Existing customer', ${email}, '9876543210') returning id`;
+    await database`insert into customer_profile (user_id, address) values (${legacy.id}, '10 Existing Lane')`;
+    await database`insert into account (user_id, account_id, provider_id, password, updated_at)
+      values (${legacy.id}, ${legacy.id}, 'credential', 'old-test-credential', now())`;
+
+    await submitCode(page, await requestCode(page, email));
+    const current = await page.request.get("/api/auth/get-session");
+    expect((await current.json()).user).toMatchObject({ id: legacy.id, name: "Existing customer", emailVerified: true });
+    await page.goto("/dashboard?view=profile");
+    await expect(page.getByLabel("Profile address")).toHaveValue("10 Existing Lane");
+    await expect(page.getByLabel("Phone number")).toHaveValue("9876543210");
+    await expect(database`select id from account where user_id = ${legacy.id} and provider_id = 'credential'`).resolves.toHaveLength(0);
+  } finally {
+    await database.end();
+  }
+});
+
+test("a delivery error keeps customers on the email step", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email", { exact: true }).fill("customer@delivery-failure.example.test");
+  await page.getByRole("button", { name: "Continue with email" }).click();
+  await expect(page.getByRole("alert")).toContainText("Couldn’t request a code");
+  await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+});
