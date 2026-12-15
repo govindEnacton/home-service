@@ -388,11 +388,15 @@ test("an open admin dashboard receives submissions and providers can resubmit re
   await expect(offering).toBeVisible();
   await offering.getByLabel("Reason for rejection").fill("Check the service details before resubmitting.");
   await offering.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(offering).toHaveCount(0);
   await expect(provider.getByText("Check the service details before resubmitting.")).toBeVisible();
   await submitOffering();
+  const cleaning = provider.locator("#offerings li").filter({ hasText: "Cleaning" });
+  await expect(cleaning.getByText("Pending", { exact: true })).toBeVisible();
   await expect(offering).toBeVisible();
   await offering.getByRole("button", { name: "Approve offering" }).click();
-  await expect(provider.locator("#offerings li").filter({ hasText: "Cleaning" }).getByText("Approved", { exact: true })).toBeVisible();
+  await expect(offering).toHaveCount(0);
+  await expect(cleaning.getByText("Approved", { exact: true })).toBeVisible();
 });
 
 test("a provider can submit multiple services and a category suggestion from a phone", async ({ page }) => {
@@ -427,7 +431,9 @@ test("a provider can submit multiple services and a category suggestion from a p
   await page.getByLabel("Slot end").fill(futureSlot(1, "18:00"));
   await page.getByRole("button", { name: "Submit for review" }).click();
   await expect(page.getByRole("heading", { name: "Availability" })).toBeVisible();
+  const liveUpdates = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/updates");
   await page.reload();
+  await liveUpdates;
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("link", { name: "My services" }).click();
   await expect(page.locator("#offerings li")).toHaveCount(2);
