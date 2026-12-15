@@ -13,11 +13,27 @@ Providers sign in at `/provider/login` and register at `/provider/signup`.
 
 ### Customer sign-in
 
-Set `RESEND_API_KEY` and `AUTH_FROM_EMAIL` in `.env` to enable email sign-in codes. Use a sender on a domain authenticated in Resend, such as `Home Service <signin@example.com>`. Customers can open `/signup` to create an account or `/login` to sign in. Both pages use the same passwordless flow.
+Customers can open `/signup` to create an account or `/login` to sign in. Both pages use the same passwordless flow.
 
-Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to add **Continue with Google**. Register `http://localhost:3000/api/auth/callback/google` in the Google OAuth client for local development and register the matching callback on your deployed origin. An existing customer with an unverified email uses an email code first, which preserves their account and removes the old password.
+#### Email codes with Brevo SMTP
 
-At least one configured sign-in method is required to use the customer portal. Set up Resend before switching existing V1 customers to V2 so they can verify their existing email. Browser tests capture delivery at the Resend API boundary.
+Use Brevo’s **Settings → SMTP & API → SMTP** page to get the SMTP login and generate an SMTP key. Add them to `.env` with a sender authorized in Brevo.
+
+```dotenv
+BREVO_SMTP_USER="your Brevo SMTP login"
+BREVO_SMTP_KEY="your Brevo SMTP key"
+AUTH_FROM_EMAIL="Home Service <signin@your-verified-domain.com>"
+```
+
+Nodemailer connects to `smtp-relay.brevo.com:587` and requires STARTTLS. Authenticate the sender domain and configure the sender in Brevo before trying live delivery.
+
+#### Google sign-in
+
+Create or open a **Web application** OAuth client in Google Cloud Console. Under **Authorized redirect URIs**, add `http://localhost:3000/api/auth/callback/google` for local development. For a deployed app, add the same callback path on the deployed origin. The callback origin must match `BETTER_AUTH_URL`. Use the **External** audience when customers should be able to sign in with their own Google accounts.
+
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` and restart the server. An existing customer with an unverified email uses an email code first, which preserves their account and removes the old password.
+
+At least one configured sign-in method is required to use the customer portal. Set up Brevo before switching existing V1 customers to V2 so they can verify their existing email. Browser tests capture delivery at the Nodemailer boundary.
 
 ## V1 workflow
 

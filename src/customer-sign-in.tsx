@@ -88,11 +88,11 @@ export function CustomerSignIn({ emailAvailable, google, error, signup = false }
     }
   }
 
-  return <main className="min-h-svh bg-background">
-    <header className="flex min-h-16 items-center gap-2 border-b bg-card px-5 font-semibold sm:px-9">
-      <House className="size-5" aria-hidden="true" />Home Service
-    </header>
-    <section className="mx-auto grid w-full max-w-sm gap-6 px-5 py-12 sm:py-24" aria-labelledby="customer-sign-in">
+  const form = (
+    <section
+      className={signup ? "grid w-full max-w-sm gap-6" : "mx-auto grid w-full max-w-sm gap-6 px-5 py-12 sm:py-24"}
+      aria-labelledby="customer-sign-in"
+    >
       <div>
         <h1 id="customer-sign-in" className="text-3xl font-semibold tracking-tight">{sent ? "Check your email" : signup ? "Create your account" : "Sign in or create an account"}</h1>
         <p className="mt-2 wrap-anywhere text-sm text-muted-foreground">
@@ -139,5 +139,30 @@ export function CustomerSignIn({ emailAvailable, google, error, signup = false }
         <Button variant="link" className="px-0" disabled={busy || resendAt > 0} onClick={() => void sendCode()}>Resend code</Button>
       </div>}
     </section>
-  </main>;
+  );
+
+  if (signup) {
+    return (
+      <main className="grid min-h-svh grid-rows-[auto_1fr] bg-background lg:grid-cols-[minmax(20rem,2fr)_3fr] lg:grid-rows-1">
+        <aside className="flex flex-col justify-between gap-8 bg-primary px-7 py-8 text-primary-foreground lg:px-14 lg:py-12">
+          <div className="flex items-center gap-2.5 text-lg font-semibold">
+            <House size={21} aria-hidden="true" />Home Service
+          </div>
+          <p className="hidden max-w-[20ch] text-4xl font-semibold tracking-tight lg:block">Find a provider and book help around the home.</p>
+        </aside>
+        <div className="flex items-start justify-center px-6 py-10 sm:py-16 lg:items-center">
+          {form}
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-svh bg-background">
+      <header className="flex min-h-16 items-center gap-2 border-b bg-card px-5 font-semibold sm:px-9">
+        <House className="size-5" aria-hidden="true" />Home Service
+      </header>
+      {form}
+    </main>
+  );
 }

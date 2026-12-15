@@ -1,29 +1,38 @@
-import { APIError } from "better-auth/api";
+import nodemailer from "nodemailer";
 
-const clientId = process.env.GOOGLE_CLIENT_ID;
-const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-const emailKey = process.env.RESEND_API_KEY;
-const from = process.env.AUTH_FROM_EMAIL;
+const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+const smtpUser = process.env.BREVO_SMTP_USER?.trim();
+const smtpKey = process.env.BREVO_SMTP_KEY?.trim();
+const from = process.env.AUTH_FROM_EMAIL?.trim();
 
-export const emailCustomerAuth = Boolean(emailKey && from);
+const transport = smtpUser && smtpKey && from ? nodemailer.createTransport({
+  host: "smtp-relay.brevo.com",
+  port: 587,
+  secure: false,
+  requireTLS: true,
+  auth: { user: smtpUser, pass: smtpKey },
+  connectionTimeout: 8_000,
+  greetingTimeout: 8_000,
+  socketTimeout: 10_000,
+}) : undefined;
+
+export const emailCustomerAuth = Boolean(transport);
 export const googleCustomerAuth = clientId && clientSecret ? { clientId, clientSecret } : undefined;
 
 export async function sendCustomerCode(email: string, code: string) {
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${emailKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+  if (!transport) throw new Error("Brevo SMTP is not configured.");
+
+  try {
+    await transport.sendMail({
       from,
-      to: [email],
+      to: email,
       subject: "Your Home Service sign-in code",
-      text: `Your Home Service sign-in code is ${code}. It expires in 5 minutes. If you didn’t request a code, you can ignore this email.`,
-    }),
-    signal: AbortSignal.timeout(8_000),
-  }).catch(() => undefined);
-  if (!response?.ok) {
-    throw new APIError("SERVICE_UNAVAILABLE", { message: "Couldn’t send the code. Try again in a moment." });
+      text: `oyy taru otp aa che , joi le and manne ke kevu lage che ${code}. It expires in 5 minutes. If you didn’t request a code, you can ignore this email.`,
+    });
+  } catch (error) {
+    const { code: smtpCode, responseCode } = (error ?? {}) as { code?: string; responseCode?: number };
+    console.warn("Brevo SMTP could not send the sign-in code.", { smtpCode, responseCode });
+    throw error;
   }
 }

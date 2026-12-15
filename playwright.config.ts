@@ -19,10 +19,11 @@ export default defineConfig({
       BETTER_AUTH_URL: baseURL,
       BETTER_AUTH_SECRET: "playwright-isolated-test-secret-32-characters",
       AUTH_FROM_EMAIL: "Home Service <signin@example.test>",
-      RESEND_API_KEY: "playwright-resend-key",
+      BREVO_SMTP_USER: "playwright-smtp-user",
+      BREVO_SMTP_KEY: "playwright-smtp-key",
       GOOGLE_CLIENT_ID: "playwright-google-client",
       GOOGLE_CLIENT_SECRET: "playwright-google-secret",
-      NODE_OPTIONS: `--import=${new URL("./tests/support/resend.mjs", import.meta.url).href}`,
+      NODE_OPTIONS: `--import=${new URL("./tests/support/smtp.mjs", import.meta.url).href}`,
     },
   },
 });
