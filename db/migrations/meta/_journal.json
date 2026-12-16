@@ -64,6 +64,13 @@
       "when": 1797339190165,
       "tag": "0008_provider_setup_draft",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797404433041,
+      "tag": "0009_provider_address_fields",
+      "breakpoints": true
     }
   ]
 }

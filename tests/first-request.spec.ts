@@ -30,6 +30,13 @@ async function signUpProvider(page: Page, name: string, email: string) {
   await expect(page).toHaveURL(/\/dashboard/);
 }
 
+async function fillBusinessAddress(page: Page, street: string) {
+  await page.getByLabel("House number and street").fill(street);
+  await page.getByLabel("Area or locality").fill("Navrangpura");
+  await page.getByLabel("City", { exact: true }).fill("Ahmedabad");
+  await page.getByLabel("State or union territory").fill("Gujarat");
+}
+
 async function onboardProvider(page: Page, address: string, service: string, firstSlot = false) {
   await expect(page.getByRole("heading", { name: "What’s your contact number?" })).toBeVisible();
   const next = page.getByRole("button", { name: "Continue" });
@@ -41,7 +48,7 @@ async function onboardProvider(page: Page, address: string, service: string, fir
   }
   await page.getByRole("button", { name: service, exact: true }).click();
   await next.click();
-  await page.getByLabel("Business address").fill(address);
+  await fillBusinessAddress(page, address);
   await next.click();
   await page.getByLabel("Service PIN codes").fill(postalCode);
   await next.click();
@@ -408,7 +415,7 @@ test("an open admin dashboard receives submissions and providers can resubmit re
   await expect(cleaning.getByText("Approved", { exact: true })).toBeVisible();
 });
 
-test("a provider can submit multiple services and a category suggestion from a phone", async ({ page, browser }) => {
+test("a provider can submit multiple services and a category suggestion from a phone", async ({ page, browser, request }) => {
   test.setTimeout(65_000);
   await page.setViewportSize({ width: 375, height: 812 });
   const suffix = Date.now();
@@ -441,7 +448,7 @@ test("a provider can submit multiple services and a category suggestion from a p
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await page.screenshot({ path: test.info().outputPath("provider-onboarding.png"), fullPage: true });
   await next.click();
-  await expect(page.getByLabel("Business address")).toBeVisible();
+  await expect(page.getByLabel("House number and street")).toBeVisible();
   const otherDevice = await browser.newPage();
   try {
     await otherDevice.setExtraHTTPHeaders(deviceHeaders());
@@ -449,17 +456,24 @@ test("a provider can submit multiple services and a category suggestion from a p
     await otherDevice.getByLabel("Email", { exact: true }).fill(`technician-${suffix}@example.test`);
     await otherDevice.getByLabel("Password", { exact: true }).fill(password);
     await otherDevice.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(otherDevice.getByLabel("Business address")).toBeVisible();
+    await expect(otherDevice.getByLabel("House number and street")).toBeVisible();
     await expect(otherDevice.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
     await otherDevice.screenshot({ path: test.info().outputPath("provider-setup-desktop.png") });
   } finally { await otherDevice.close(); }
-  await expect(page.getByLabel("Business address")).toHaveValue("Earlier workshop");
-  await page.getByLabel("Business address").fill("10 Workshop Lane");
+  await expect(page.getByLabel("House number and street")).toHaveValue("Earlier workshop");
+  await fillBusinessAddress(page, "10 Workshop Lane");
   await next.click();
   await page.getByLabel("Service PIN codes").fill("380001, ?");
   await next.click();
   await expect(page.getByRole("alert")).toContainText("valid postal code");
-  await page.getByLabel("Service PIN codes").fill("380001, 380002, 380001");
+  const pins = page.getByLabel("Service PIN codes");
+  await pins.fill("380002");
+  await pins.press("Enter");
+  await expect(page.getByRole("button", { name: "Remove PIN code 380002" })).toBeVisible();
+  await page.getByRole("button", { name: "Remove PIN code 380001" }).click();
+  await expect(page.getByRole("button", { name: "Remove PIN code 380001" })).toHaveCount(0);
+  await pins.fill("380001, 380002,");
+  await expect(page.getByRole("list", { name: "Selected PIN codes" }).getByRole("button")).toHaveCount(2);
   await next.click();
   await page.getByRole("button", { name: "Edit phone number" }).click();
   await expect(page.getByLabel("Phone number")).toHaveValue("9876501234");
@@ -476,8 +490,18 @@ test("a provider can submit multiple services and a category suggestion from a p
   await page.getByRole("link", { name: "My services" }).click();
   await expect(page.locator("#offerings li")).toHaveCount(2);
   await expect(page.locator("#categories").getByText(suggestion)).toBeVisible();
+  const admin = await browser.newPage();
+  try {
+    await signInAdmin(admin, request);
+    await admin.locator("#categories li").filter({ hasText: suggestion }).getByRole("button", { name: "Approve category" }).click();
+    const offering = page.locator("#offerings li").filter({ hasText: suggestion });
+    await expect(offering.getByText("Pending", { exact: true })).toBeVisible();
+    await admin.locator("#offerings li").filter({ hasText: suggestion }).getByRole("button", { name: "Approve offering" }).click();
+    await expect(offering.getByText("Approved", { exact: true })).toBeVisible();
+  } finally { await admin.close(); }
   await page.getByRole("button", { name: "Toggle navigation" }).click();
   await page.getByRole("link", { name: "Profile", exact: true }).click();
+  await expect(page.getByLabel("Profile address")).toHaveValue("10 Workshop Lane, Navrangpura, Ahmedabad, Gujarat");
   await expect(page.getByLabel("Service postal codes")).toHaveValue("380001, 380002");
 });
 

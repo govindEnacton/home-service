@@ -61,6 +61,9 @@ export const providerSetupDraft = pgTable("provider_setup_draft", {
   serviceIds: uuid("service_ids").array(),
   suggestion: text("suggestion"),
   address: text("address"),
+  area: text("area"),
+  city: text("city"),
+  state: text("state"),
   postalCodes: text("postal_codes").array(),
 });
 

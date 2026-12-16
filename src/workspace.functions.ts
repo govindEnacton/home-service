@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { coverage, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
+import { coverage, formatProviderAddress, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -190,7 +190,7 @@ export const completeProviderSetup = createServerFn({ method: "POST" })
       if (!draft || draft.revision !== revision) throw new Error(staleDraft);
       const data = coverage.extend({ phone: phoneNumber, offerings: offeringSelection }).parse({ ...draft,
         offerings: { serviceIds: draft.serviceIds, suggestion: draft.suggestion } });
-      await transaction.insert(serviceProvider).values({ userId: account.id, address: data.address });
+      await transaction.insert(serviceProvider).values({ userId: account.id, address: formatProviderAddress({ ...draft, address: data.address }) });
       await transaction.update(user).set({ phone: data.phone }).where(eq(user.id, account.id));
       await transaction.insert(providerServiceArea).values([...new Set(data.postalCodes)].map((code) => ({ providerId: account.id, postalCode: code })));
       if (data.offerings.serviceIds.length) {
@@ -333,7 +333,14 @@ export const reviewCategory = createServerFn({ method: "POST" })
       if (data.decision === "approved") {
         await transaction.execute(sql`lock table ${service} in share row exclusive mode`);
         const [existing] = await transaction.select({ id: service.id }).from(service).where(sql`lower(${service.name}) = lower(${suggestion.name})`);
-        if (!existing) await transaction.insert(service).values({ name: suggestion.name });
+        const category = existing ?? (await transaction.insert(service).values({ name: suggestion.name }).returning({ id: service.id }))[0];
+        const [added] = await transaction.insert(providerService).values({ providerId: suggestion.providerId, serviceId: category.id })
+          .onConflictDoNothing().returning({ id: providerService.serviceId });
+        if (added) {
+          await notifyAdmin(transaction, `Review the provider’s offering for ${suggestion.name}.`);
+          await notify(transaction, suggestion.providerId, `${suggestion.name} was approved and added to My services. Your offering is pending review.`);
+          return;
+        }
       }
       await notify(transaction, suggestion.providerId, `Your category suggestion for ${suggestion.name} was ${data.decision}.`);
     });

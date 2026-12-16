@@ -10,10 +10,17 @@ export const offeringSelection = z.object({
   serviceIds: z.array(z.uuid()).max(100),
   suggestion: z.string().trim().max(80),
 }).refine(({ serviceIds, suggestion }) => serviceIds.length > 0 || suggestion.length > 0, "Choose a service or suggest a new category.");
+export function formatProviderAddress(parts: { address: string; area?: string | null; city?: string | null; state?: string | null }) {
+  return [parts.address, parts.area, parts.city, parts.state].map(part => part?.trim()).filter(Boolean).join(", ");
+}
 export const setupAnswer = z.discriminatedUnion("field", [
   z.object({ field: z.literal("phone"), phone: phoneNumber }),
   z.object({ field: z.literal("services"), offerings: offeringSelection }),
-  z.object({ field: z.literal("address"), address: coverage.shape.address }),
+  z.object({ field: z.literal("address"), address: coverage.shape.address,
+    area: z.string().trim().min(1, "Enter your area or locality.").max(100),
+    city: z.string().trim().min(1, "Enter your city.").max(100),
+    state: z.string().trim().min(1, "Enter your state.").max(100),
+  }).refine(parts => formatProviderAddress(parts).length <= 400, "Keep the full address within 400 characters."),
   z.object({ field: z.literal("postalCodes"), postalCodes: coverage.shape.postalCodes }),
 ]);
 export const timeSlot = z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetime() })
