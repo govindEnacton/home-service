@@ -1,4 +1,5 @@
 import { requestCode, submitCode } from "./support/customer-auth";
+import { randomInt } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import postgres from "postgres";
 import { expect as playwrightExpect, test, type APIRequestContext, type Page, type Route } from "@playwright/test";
@@ -10,12 +11,16 @@ const postalCode = "380001";
 
 test.use({ timezoneId: "Asia/Kolkata" });
 
+// Give each simulated device its own address on the loopback-only test server.
+const deviceHeaders = () => ({ "x-forwarded-for": `10.${randomInt(256)}.${randomInt(256)}.${randomInt(256)}` });
+
 function futureSlot(day: number, hour: string) {
   const tomorrow = new Date(Date.now() + day * 86_400_000).toISOString().slice(0, 10);
   return `${tomorrow}T${hour}`;
 }
 
 async function signUpProvider(page: Page, name: string, email: string) {
+  await page.setExtraHTTPHeaders(deviceHeaders());
   await page.goto("/provider/signup");
   await expect(page.getByRole("radio")).toHaveCount(0);
   await page.getByLabel("Name", { exact: true }).fill(name);
@@ -26,29 +31,31 @@ async function signUpProvider(page: Page, name: string, email: string) {
 }
 
 async function onboardProvider(page: Page, address: string, service: string, firstSlot = false) {
-  await expect(page.getByRole("heading", { name: "Set up your provider account" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What’s your contact number?" })).toBeVisible();
+  const next = page.getByRole("button", { name: "Continue" });
   await page.getByLabel("Phone number").fill("9999900000");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel("Business address").fill(address);
-  await page.getByLabel("Service postal codes").fill(postalCode);
-  await page.getByRole("button", { name: "Continue" }).click();
+  await next.click();
   if (firstSlot) {
-    await page.reload();
-    await expect(page.getByText("Step 3 of 4")).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(page.getByLabel("Business address")).toHaveValue(address);
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByRole("button", { name: "Continue" }).click();
+    await next.click();
     await expect(page.getByRole("alert")).toContainText("Choose a service");
   }
   await page.getByRole("button", { name: service, exact: true }).click();
-  await page.getByRole("button", { name: "Continue" }).click();
-  if (firstSlot) {
-    await page.getByLabel("Slot start").fill(futureSlot(1, "14:00"));
-    await page.getByLabel("Slot end").fill(futureSlot(1, "16:00"));
-  }
+  await next.click();
+  await page.getByLabel("Business address").fill(address);
+  await next.click();
+  await page.getByLabel("Service PIN codes").fill(postalCode);
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Review your details" })).toBeVisible();
+  await expect(page.getByLabel("Slot start")).toHaveCount(0);
   await page.getByRole("button", { name: "Submit for review" }).click();
   await expect(page.getByRole("heading", { name: "Availability", exact: true })).toBeVisible();
+  if (firstSlot) {
+    await page.getByRole("button", { name: "Add a time slot", exact: true }).click();
+    await page.getByLabel("Slot start").fill(futureSlot(1, "14:00"));
+    await page.getByLabel("Slot end").fill(futureSlot(1, "16:00"));
+    await page.getByRole("button", { name: "Add slot", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
 }
 
 async function selectScheduleDay(page: Page, daysAhead: number) {
@@ -61,7 +68,9 @@ async function selectScheduleDay(page: Page, daysAhead: number) {
 
 async function signInAdmin(page: Page, request: APIRequestContext) {
   const email = "workspace-admin@example.test";
-  await request.post("/api/auth/sign-up/email", { data: { name: "Test Admin", email, password, role: "provider" }, timeout: 20_000 });
+  const headers = deviceHeaders();
+  await page.setExtraHTTPHeaders(headers);
+  await request.post("/api/auth/sign-up/email", { headers, data: { name: "Test Admin", email, password, role: "provider" }, timeout: 20_000 });
   execFileSync("bun", ["run", "db:admin", email], {
     env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL },
   });
@@ -399,23 +408,31 @@ test("an open admin dashboard receives submissions and providers can resubmit re
   await expect(cleaning.getByText("Approved", { exact: true })).toBeVisible();
 });
 
-test("a provider can submit multiple services and a category suggestion from a phone", async ({ page }) => {
+test("a provider can submit multiple services and a category suggestion from a phone", async ({ page, browser }) => {
   test.setTimeout(65_000);
   await page.setViewportSize({ width: 375, height: 812 });
   const suffix = Date.now();
   await signUpProvider(page, "Test Technician", `technician-${suffix}@example.test`);
-  const next = page.getByRole("button", { name: "Continue" });
+  const setup = page.getByRole("dialog", { name: "Provider setup" });
+  await expect(setup).toBeVisible();
+  await expect(page.getByText("Provider dashboard", { exact: true })).toBeVisible();
+  await expect(setup.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "20");
+  await page.keyboard.press("Escape");
+  await expect(setup).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue setup" })).toBeFocused();
+  await page.getByRole("button", { name: "Continue setup" }).click();
+  const next = setup.getByRole("button", { name: "Continue" });
   await page.getByLabel("Phone number").fill("invalid");
   await next.click();
   await expect(page.getByRole("alert")).toContainText("phone number");
+  const { user } = await (await page.request.get("/api/auth/get-session")).json();
+  await page.evaluate(id => sessionStorage.setItem(`provider-setup:${id}`, JSON.stringify({
+    phone: "9876500000", services: [], suggestion: "", address: "Earlier workshop", codes: "",
+  })), user.id);
   await page.getByLabel("Phone number").fill("9876501234");
   await next.click();
-  await page.getByLabel("Business address").fill("10 Workshop Lane");
-  await page.getByLabel("Service postal codes").fill("380001, ?");
-  await next.click();
-  await expect(page.getByRole("alert")).toContainText("valid postal code");
-  await page.getByLabel("Service postal codes").fill("380001, 380002, 380001");
-  await next.click();
+  await expect(setup.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+  await page.reload();
   await page.getByRole("button", { name: "Carpentry", exact: true }).click();
   await page.getByRole("button", { name: "Cleaning", exact: true }).click();
   const suggestion = `Furniture restoration ${suffix}`;
@@ -424,13 +441,34 @@ test("a provider can submit multiple services and a category suggestion from a p
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await page.screenshot({ path: test.info().outputPath("provider-onboarding.png"), fullPage: true });
   await next.click();
-  await page.getByLabel("Slot start").fill(futureSlot(1, "16:00"));
-  await page.getByLabel("Slot end").fill(futureSlot(1, "14:00"));
+  await expect(page.getByLabel("Business address")).toBeVisible();
+  const otherDevice = await browser.newPage();
+  try {
+    await otherDevice.setExtraHTTPHeaders(deviceHeaders());
+    await otherDevice.goto("/provider/login");
+    await otherDevice.getByLabel("Email", { exact: true }).fill(`technician-${suffix}@example.test`);
+    await otherDevice.getByLabel("Password", { exact: true }).fill(password);
+    await otherDevice.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(otherDevice.getByLabel("Business address")).toBeVisible();
+    await expect(otherDevice.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
+    await otherDevice.screenshot({ path: test.info().outputPath("provider-setup-desktop.png") });
+  } finally { await otherDevice.close(); }
+  await expect(page.getByLabel("Business address")).toHaveValue("Earlier workshop");
+  await page.getByLabel("Business address").fill("10 Workshop Lane");
+  await next.click();
+  await page.getByLabel("Service PIN codes").fill("380001, ?");
+  await next.click();
+  await expect(page.getByRole("alert")).toContainText("valid postal code");
+  await page.getByLabel("Service PIN codes").fill("380001, 380002, 380001");
+  await next.click();
+  await page.getByRole("button", { name: "Edit phone number" }).click();
+  await expect(page.getByLabel("Phone number")).toHaveValue("9876501234");
+  await page.getByLabel("Phone number").fill("9876505678");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("9876505678")).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   await page.getByRole("button", { name: "Submit for review" }).click();
-  await expect(page.getByRole("alert")).toContainText("end time after");
-  await page.getByLabel("Slot end").fill(futureSlot(1, "18:00"));
-  await page.getByRole("button", { name: "Submit for review" }).click();
-  await expect(page.getByRole("heading", { name: "Availability" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Availability" })).toBeFocused();
   const liveUpdates = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/updates");
   await page.reload();
   await liveUpdates;
@@ -444,7 +482,7 @@ test("a provider can submit multiple services and a category suggestion from a p
 });
 
 test("public signup cannot create an admin account", async ({ request }) => {
-  const response = await request.post("/api/auth/sign-up/email", { data: {
+  const response = await request.post("/api/auth/sign-up/email", { headers: deviceHeaders(), data: {
     name: "Public signup", email: `public-${Date.now()}@example.test`, password, role: "admin",
   } });
   expect(response.ok()).toBe(false);

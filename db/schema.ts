@@ -54,6 +54,16 @@ export const adminProfile = pgTable("admin_profile", {
 
 export const approvalStatus = pgEnum("approval_status", ["pending", "approved", "rejected"]);
 
+export const providerSetupDraft = pgTable("provider_setup_draft", {
+  userId: uuid("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull().default(0),
+  phone: text("phone"),
+  serviceIds: uuid("service_ids").array(),
+  suggestion: text("suggestion"),
+  address: text("address"),
+  postalCodes: text("postal_codes").array(),
+});
+
 export const serviceProvider = pgTable(
   "service_provider",
   {

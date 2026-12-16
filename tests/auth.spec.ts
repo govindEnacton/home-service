@@ -34,7 +34,7 @@ test("providers sign in through their own page", async ({ page, request }) => {
       await expect(page).toHaveURL(/\/login$/);
     } else {
       await expect(page).toHaveURL(/\/dashboard$/);
-      await expect(page.getByRole("heading", { name: "Set up your provider account" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "What’s your contact number?" })).toBeVisible();
     }
   }
 
@@ -46,6 +46,7 @@ test("providers sign in through their own page", async ({ page, request }) => {
     await expect(page).toHaveURL(/\/dashboard$/);
   }
 
+  await page.getByRole("dialog", { name: "Provider setup" }).getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(new RegExp(`${login}$`));
   const signupLink = page.getByRole("link", { name: "Create an account" });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, Plus } from "lucide-react";
+import { StatusBadge } from "./status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,7 +34,7 @@ export function NeedsResponse({ requests }: { requests: ProviderWorkspace["reque
     <CardHeader><CardTitle><h2 className="flex items-center gap-2 text-lg font-semibold">Needs response <Badge variant="secondary">{pending.length}</Badge></h2></CardTitle></CardHeader>
     <CardContent>
       {pending.length ? <ul className="divide-y">{pending.slice(0, 4).map((request) => <li className="space-y-2 py-3 first:pt-0 last:pb-0" key={request.id}>
-        <div className="flex items-start justify-between gap-2"><p className="line-clamp-2 wrap-anywhere font-semibold">{request.description}</p><Badge variant="secondary">Pending</Badge></div>
+        <div className="flex items-start justify-between gap-2"><p className="line-clamp-2 wrap-anywhere font-semibold">{request.description}</p><StatusBadge status="Pending" /></div>
         <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">{request.serviceName}<MapPin className="size-3" aria-hidden="true" />{request.postalCode}</p>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {request.deadline && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="size-3" aria-hidden="true" />Reply by {formatTime(request.deadline)}</p>}
@@ -67,10 +68,10 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
 
   return <>
     <div className="flex flex-wrap items-end justify-between gap-4">
-      <div><h1 className="text-3xl font-semibold tracking-tight sm:text-[2.5rem]">Availability</h1>
+      <div><h1 tabIndex={-1} className="text-3xl font-semibold tracking-tight sm:text-[2.5rem]">Availability</h1>
         <p className="mt-2 text-sm text-muted-foreground sm:text-base">See your confirmed visits and add time slots for new requests.</p></div>
       <Sheet open={adding} onOpenChange={setAdding}>
-        <SheetTrigger asChild><Button><Plus />Add a time slot</Button></SheetTrigger>
+        <SheetTrigger asChild><Button disabled={!workspace.profile}><Plus />Add a time slot</Button></SheetTrigger>
         <SheetContent className="overflow-y-auto">
           <SheetHeader><SheetTitle>Add a time slot</SheetTitle><SheetDescription>Enter a visit window in India Standard Time.</SheetDescription></SheetHeader>
           <div className="px-4 pb-4">
@@ -113,7 +114,7 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
           {agenda.length ? <ul className="space-y-2">{agenda.map(({ startsAt, endsAt, reserved }) => {
             const request = visits.get(startsAt.getTime());
             const pastStart = startsAt.getTime() <= now;
-            let status = pastStart ? "Started" : "Available";
+            let status: Parameters<typeof StatusBadge>[0]["status"] = pastStart ? "Started" : "Available";
             if (reserved) status = "Reserved";
             if (request) status = requestStatusLabels[request.status];
             if (request?.status === "accepted") status = request.visit?.confirmedAt ? "Confirmed visit" : "Proposed visit";
@@ -124,12 +125,12 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
                 <p className="mt-1 text-xs text-muted-foreground">{[request.otherName, request.serviceName].filter(Boolean).join(" · ")}</p></>
                 : <><p className="font-medium">{reserved ? "Reserved slot" : pastStart ? "Visit window underway" : "Open for booking"}</p>
                   {!reserved && !pastStart && <p className="mt-1 text-xs text-muted-foreground">Use this slot when proposing a visit.</p>}</>}</div>
-              <Badge variant={reserved ? "secondary" : "outline"}>{status}</Badge>
+              <StatusBadge status={status} />
             </li>;
           })}</ul> : <div className="rounded-lg border border-dashed px-4 py-6 text-center">
             <CalendarDays className="mx-auto mb-2 size-5 text-muted-foreground" aria-hidden="true" />
             <p className="text-sm font-medium">No visits or slots for this day.</p>
-            {day >= today && <Button variant="link" size="sm" onClick={() => setAdding(true)}>Add availability</Button>}
+            {workspace.profile && day >= today && <Button variant="link" size="sm" onClick={() => setAdding(true)}>Add availability</Button>}
           </div>}
         </CardContent>
       </Card>

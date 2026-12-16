@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { authClient } from "@/lib/auth-client";
 import { authRoutes } from "@/lib/auth-routes";
 import { getWorkspace, markInboxRead, reviewCategory, reviewProvider, saveProfile } from "../workspace.functions";
+import { StatusBadge } from "../status-badge";
 import { ActionForm, formValue } from "../action-form";
 import { splitPostalCodes } from "../provider-details";
 import { ProviderDashboard } from "../provider-dashboard";
@@ -160,19 +161,19 @@ function AdminDashboard({ workspace }: { workspace: WorkspaceFor<"admin"> }) {
     <Card id="profiles">
       <CardHeader><CardTitle><h2 className="flex items-center gap-2"><ShieldCheck size={17} aria-hidden="true" />Provider profiles</h2></CardTitle></CardHeader>
       <CardContent>{workspace.profiles.length ? <ul className="divide-y">{workspace.profiles.map((profile) => <li key={profile.providerId} className="space-y-2 py-4 first:pt-0 last:pb-0">
-        <p className="font-semibold">{profile.name}</p><p className="text-muted-foreground">{[profile.address, profile.phone].filter(Boolean).join(" · ")}</p><ReviewForm providerId={profile.providerId} />
+        <div className="flex items-center gap-2"><p className="font-semibold">{profile.name}</p><StatusBadge status="Pending" /></div><p className="text-muted-foreground">{[profile.address, profile.phone].filter(Boolean).join(" · ")}</p><ReviewForm providerId={profile.providerId} />
       </li>)}</ul> : <p className="text-muted-foreground">No provider profiles are waiting for review.</p>}</CardContent>
     </Card>
     <Card id="offerings">
       <CardHeader><CardTitle><h2 className="flex items-center gap-2"><Wrench size={17} aria-hidden="true" />Service offerings</h2></CardTitle></CardHeader>
       <CardContent>{workspace.offerings.length ? <ul className="divide-y">{workspace.offerings.map((offer) => <li key={`${offer.providerId}/${offer.serviceId}`} className="space-y-2 py-4 first:pt-0 last:pb-0">
-        <p className="font-semibold">{offer.serviceName} · {offer.name}</p><ReviewForm providerId={offer.providerId} serviceId={offer.serviceId} />
+        <div className="flex items-center gap-2"><p className="font-semibold">{offer.serviceName} · {offer.name}</p><StatusBadge status="Pending" /></div><ReviewForm providerId={offer.providerId} serviceId={offer.serviceId} />
       </li>)}</ul> : <p className="text-muted-foreground">No service offerings are waiting for review.</p>}</CardContent>
     </Card>
     <Card id="categories">
       <CardHeader><CardTitle><h2>Category suggestions</h2></CardTitle></CardHeader>
       <CardContent>{workspace.suggestions.length ? <ul className="divide-y">{workspace.suggestions.map((suggestion) => <li key={suggestion.id} className="space-y-2 py-4 first:pt-0 last:pb-0">
-        <p className="font-semibold">{suggestion.name} · {suggestion.providerName}</p><ReviewForm categoryId={suggestion.id} />
+        <div className="flex items-center gap-2"><p className="font-semibold">{suggestion.name} · {suggestion.providerName}</p><StatusBadge status="Pending" /></div><ReviewForm categoryId={suggestion.id} />
       </li>)}</ul> : <p className="text-muted-foreground">No categories are waiting for review.</p>}</CardContent>
     </Card>
   </>;

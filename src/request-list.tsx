@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ClipboardList } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "./status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -14,7 +14,7 @@ import type { RequestAction } from "./workflow.server";
 export const requestStatusLabels = {
   pending: "Pending", accepted: "Accepted", declined: "Declined", expired: "Expired",
   cancelled: "Cancelled", in_progress: "In Progress", completed: "Completed", ended_early: "Ended Early",
-};
+} as const;
 const slotDay = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const slotTime = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
 const formatter = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
@@ -50,11 +50,11 @@ export function RequestList({ provider = false, requests, slots = [], onRetry, s
             <h3 className="font-semibold">{request.serviceName}</h3><p className="mt-1 wrap-break-word">{request.description}</p>
             <p className="mt-1 text-muted-foreground">{[request.otherName, request.postalCode].filter(Boolean).join(" · ")}</p>
           </div>
-          <Badge variant="secondary">{requestStatusLabels[request.status]}</Badge>
+          <StatusBadge status={requestStatusLabels[request.status]} />
         </div>
         {request.deadline && request.status === "pending" && <p className="text-muted-foreground">Response due {formatTime(request.deadline)}{now ? ` · ${timeRemaining(request.deadline, now)}` : ""}</p>}
         {request.visit && <div className="space-y-1 text-muted-foreground">
-          <p><strong>{request.visit.confirmedAt ? "Confirmed visit" : "Proposed visit"}</strong> · {formatTime(request.visit.startsAt)} – {formatTime(request.visit.endsAt)}</p>
+          <p><StatusBadge status={request.visit.confirmedAt ? "Confirmed visit" : "Proposed visit"} /> · {formatTime(request.visit.startsAt)} – {formatTime(request.visit.endsAt)}</p>
           {!request.visit.confirmedAt && <p>Confirm by {formatTime(request.visit.holdUntil)}{now ? ` · ${timeRemaining(request.visit.holdUntil, now)}` : ""}</p>}
         </div>}
         {request.status === "accepted" && !request.visit && <p className="text-muted-foreground">Waiting for a new visit time.</p>}

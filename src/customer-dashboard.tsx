@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, CalendarDays, ClipboardList, Droplet, Hammer, House, Search, Sparkles, UserRound, Wrench } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "./status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -156,7 +156,7 @@ function Overview({ workspace, search }: {
             {recent ? <div className="space-y-1">
               <p className="line-clamp-2 wrap-break-word text-sm font-medium">{recent.description}</p>
               <p className="text-sm text-muted-foreground">{recent.otherName}{recent.visit && ` · ${formatTime(recent.visit.startsAt)}`}</p>
-              <Badge variant="secondary">{requestStatusLabels[recent.status]}</Badge>
+              <StatusBadge status={requestStatusLabels[recent.status]} />
             </div> : <p className="text-sm text-muted-foreground">Your requests will appear here after you book a provider.</p>}
             <Button asChild variant="outline" className="w-full justify-between">
               <Link to="/dashboard" search={(search) => ({ ...search, view: "requests" })}>View requests <ArrowRight aria-hidden="true" /></Link>

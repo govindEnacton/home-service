@@ -10,6 +10,12 @@ export const offeringSelection = z.object({
   serviceIds: z.array(z.uuid()).max(100),
   suggestion: z.string().trim().max(80),
 }).refine(({ serviceIds, suggestion }) => serviceIds.length > 0 || suggestion.length > 0, "Choose a service or suggest a new category.");
+export const setupAnswer = z.discriminatedUnion("field", [
+  z.object({ field: z.literal("phone"), phone: phoneNumber }),
+  z.object({ field: z.literal("services"), offerings: offeringSelection }),
+  z.object({ field: z.literal("address"), address: coverage.shape.address }),
+  z.object({ field: z.literal("postalCodes"), postalCodes: coverage.shape.postalCodes }),
+]);
 export const timeSlot = z.object({ startsAt: z.iso.datetime(), endsAt: z.iso.datetime() })
   .refine(({ startsAt, endsAt }) => Date.parse(startsAt) > Date.now() && Date.parse(endsAt) > Date.parse(startsAt),
     "Choose a future start time and an end time after it.");

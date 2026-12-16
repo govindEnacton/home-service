@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { BriefcaseBusiness, CalendarDays, ClipboardList, LayoutDashboard, UserRound, Wrench } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { StatusBadge } from "./status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -23,31 +23,31 @@ const pages = [
   { label: "My services", view: "services", icon: BriefcaseBusiness },
   { label: "Profile", view: "profile", icon: UserRound },
 ] as const;
-const statusLabels = { pending: "Pending", approved: "Approved", rejected: "Rejected" };
+const statusLabels = { pending: "Pending", approved: "Approved", rejected: "Rejected" } as const;
 
 export function ProviderDashboard({ workspace, view = "availability", signOut, signOutError, profileForm }: {
   workspace: ProviderWorkspace; view?: DashboardView; signOut: ReactNode; signOutError: boolean; profileForm: ReactNode;
 }) {
-  if (!workspace.profile) return <ProviderSetup key={workspace.viewer.id} workspace={workspace} signOut={signOut} signOutError={signOutError} />;
-  const { approval, reason } = workspace.profile;
+  const profile = workspace.profile;
   return <DashboardShell workspace={workspace} pages={pages} view={view} signOut={signOut} signOutError={signOutError}>
-    {view !== "availability" && <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{pages.find((page) => page.view === view)?.label}</h1>}
+    {view !== "availability" && <h1 tabIndex={-1} className="text-3xl font-semibold tracking-tight sm:text-4xl">{pages.find((page) => page.view === view)?.label}</h1>}
+    {!profile && <ProviderSetup key={workspace.viewer.id} workspace={workspace} />}
     {view === "availability" && <ProviderSchedule workspace={workspace} />}
     {view === "requests" && <RequestList provider requests={workspace.requests} slots={workspace.slots} showHeading={false} />}
-    {view === "services" && <div className="max-w-2xl space-y-5"><ProviderServices workspace={workspace} /></div>}
-    {view === "profile" && <div className="max-w-2xl space-y-4">
-      <p className="flex items-center gap-2 text-sm">Profile status <Badge variant="secondary">{statusLabels[approval]}</Badge></p>
-      {reason && <p className="text-sm">{reason}</p>}{profileForm}
+    {view === "services" && profile && <div className="max-w-2xl space-y-5"><ProviderServices workspace={workspace} /></div>}
+    {view === "profile" && profile && <div className="max-w-2xl space-y-4">
+      <p className="flex items-center gap-2 text-sm">Profile status <StatusBadge status={statusLabels[profile.approval]} /></p>
+      {profile.reason && <p className="text-sm">{profile.reason}</p>}{profileForm}
     </div>}
-    {view === "overview" && <div className="grid items-start gap-4 lg:grid-cols-2">
+    {view === "overview" && profile && <div className="grid items-start gap-4 lg:grid-cols-2">
       <Card><CardHeader><CardTitle>Service profile</CardTitle></CardHeader><CardContent className="space-y-3">
-        <p>Profile review <Badge variant="secondary">{statusLabels[approval]}</Badge></p>
+        <p>Profile review <StatusBadge status={statusLabels[profile.approval]} /></p>
         <p className="text-muted-foreground">{workspace.offerings.filter((item) => item.approval === "approved").length} approved services · {workspace.areas.length} service postal codes</p>
         <Button asChild variant="outline"><Link to="/dashboard" search={{ view: "services" }}>Manage services</Link></Button>
       </CardContent></Card><NeedsResponse requests={workspace.requests} />
     </div>}
-    {view === "availability" && approval !== "approved" && <Alert><AlertDescription>
-      <p>{approval === "pending" ? "Your provider profile is awaiting review. Customers can find you once your profile and a service are approved." : `Your profile needs an update. ${reason ?? ""}`}</p>
+    {view === "availability" && profile && profile.approval !== "approved" && <Alert><AlertDescription>
+      <StatusBadge status={statusLabels[profile.approval]} /><p>{profile.approval === "pending" ? "Your provider profile is awaiting review. Customers can find you once your profile and a service are approved." : `Your profile needs an update. ${profile.reason ?? ""}`}</p>
       <Link to="/dashboard" search={{ view: "profile" }} className="underline underline-offset-4">View profile</Link>
     </AlertDescription></Alert>}
   </DashboardShell>;
@@ -70,7 +70,7 @@ function ProviderServices({ workspace }: { workspace: ProviderWorkspace }) {
       <CardHeader><CardTitle><h2 className="flex items-center gap-2"><Wrench size={17} aria-hidden="true" />Service offerings</h2></CardTitle></CardHeader>
       <CardContent className="space-y-4">
         {workspace.offerings.length > 0 && <ul className="divide-y">{workspace.offerings.map((item) => <li key={item.id} className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
-          <div><p className="font-medium">{item.name}</p>{item.reason && <p className="text-muted-foreground">{item.reason}</p>}</div><div className="flex flex-wrap items-center justify-end gap-2"><Badge variant="secondary">{statusLabels[item.approval]}</Badge>
+          <div><p className="font-medium">{item.name}</p>{item.reason && <p className="text-muted-foreground">{item.reason}</p>}</div><div className="flex flex-wrap items-center justify-end gap-2"><StatusBadge status={statusLabels[item.approval]} />
             <ActionForm onAction={() => removeOffering({ data: { serviceId: item.id } })}>
               {(busy) => <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove ${item.name} offering`}>Remove</Button>}
             </ActionForm>
@@ -86,7 +86,7 @@ function ProviderServices({ workspace }: { workspace: ProviderWorkspace }) {
       <CardHeader><CardTitle><h2>Category suggestions</h2></CardTitle></CardHeader>
       <CardContent className="space-y-4">
         {workspace.suggestions.map((item) => <div key={item.id} className="flex flex-wrap items-center gap-2">
-          <span>{item.name}</span><Badge variant="secondary">{statusLabels[item.approval]}</Badge>{item.reason && <p className="w-full text-muted-foreground">{item.reason}</p>}
+          <span>{item.name}</span><StatusBadge status={statusLabels[item.approval]} />{item.reason && <p className="w-full text-muted-foreground">{item.reason}</p>}
         </div>)}
         <ActionForm success="Suggestion sent for review." onAction={(form) => suggestCategory({ data: { name: formValue(form, "name") } })}>
           {(busy) => <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto]"><Field><FieldLabel htmlFor="category-name">New category name</FieldLabel><Input id="category-name" name="name" maxLength={80} required /></Field><Button disabled={busy}>Suggest category</Button></div>}

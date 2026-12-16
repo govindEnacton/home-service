@@ -4,9 +4,9 @@ import { redirect } from "@tanstack/react-router";
 import { and, asc, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { adminProfile, categorySuggestion, customerProfile, notification, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
+import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { coverage, offeringSelection, phoneNumber, postalCode, timeSlot } from "./provider-details";
+import { coverage, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -108,7 +108,8 @@ export const getWorkspace = createServerFn({ method: "GET" })
         db.select({ id: categorySuggestion.id, name: categorySuggestion.name, approval: categorySuggestion.approval, reason: categorySuggestion.rejectionReason })
           .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
       ]);
-      return { role: "provider" as const, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, catalog, inbox };
+      const [draft] = profiles.length ? [] : await db.select().from(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
+      return { role: "provider" as const, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, catalog, inbox };
     }
 
     const [profiles, requests, matches] = await Promise.all([
@@ -151,14 +152,45 @@ export const saveProfile = createServerFn({ method: "POST" })
     });
   });
 
+const setupRevision = z.number().int().nonnegative();
+const staleDraft = "Your setup changed in another session. Reload this page to continue with the latest details.";
+
+export const saveSetupAnswer = createServerFn({ method: "POST" })
+  .validator(z.object({ revision: setupRevision, answer: setupAnswer }))
+  .handler(async ({ data: { revision, answer } }) => {
+    const account = await requireUser("provider");
+    const { field, ...value } = answer;
+    const changes = { ...("offerings" in value ? value.offerings : value), revision: revision + 1 };
+    return db.transaction(async (transaction) => {
+      // Serialize the first save and final submit even when no draft row exists yet.
+      await transaction.select({ id: user.id }).from(user).where(eq(user.id, account.id)).for("update");
+      const [profile] = await transaction.select({ id: serviceProvider.userId }).from(serviceProvider).where(eq(serviceProvider.userId, account.id));
+      if (profile) throw new Error("Setup is already complete. Reload to open your dashboard.");
+      if (field === "services" && answer.offerings.suggestion) {
+        const [existing] = await transaction.select({ id: service.id }).from(service).where(sql`lower(${service.name}) = lower(${answer.offerings.suggestion})`);
+        if (existing) throw new Error("This category is already available. Select it above.");
+      }
+      const saved = revision === 0
+        ? await transaction.insert(providerSetupDraft).values({ userId: account.id, ...changes }).onConflictDoNothing().returning({ revision: providerSetupDraft.revision })
+        : await transaction.update(providerSetupDraft).set(changes).where(and(eq(providerSetupDraft.userId, account.id), eq(providerSetupDraft.revision, revision))).returning({ revision: providerSetupDraft.revision });
+      if (!saved.length) throw new Error(staleDraft);
+      return saved[0].revision;
+    });
+  });
+
 export const completeProviderSetup = createServerFn({ method: "POST" })
-  .validator(coverage.extend({ phone: phoneNumber, offerings: offeringSelection, slot: timeSlot.optional() }))
-  .handler(async ({ data }) => {
+  .validator(z.object({ revision: setupRevision }))
+  .handler(async ({ data: { revision } }) => {
     const account = await requireUser("provider");
     await db.transaction(async (transaction) => {
-      const [created] = await transaction.insert(serviceProvider).values({ userId: account.id, address: data.address })
-        .onConflictDoNothing().returning({ id: serviceProvider.userId });
-      if (!created) return; // A retry after a successful submission must preserve reviewed settings.
+      await transaction.select({ id: user.id }).from(user).where(eq(user.id, account.id)).for("update");
+      const [existing] = await transaction.select({ id: serviceProvider.userId }).from(serviceProvider).where(eq(serviceProvider.userId, account.id));
+      if (existing) return;
+      const [draft] = await transaction.select().from(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
+      if (!draft || draft.revision !== revision) throw new Error(staleDraft);
+      const data = coverage.extend({ phone: phoneNumber, offerings: offeringSelection }).parse({ ...draft,
+        offerings: { serviceIds: draft.serviceIds, suggestion: draft.suggestion } });
+      await transaction.insert(serviceProvider).values({ userId: account.id, address: data.address });
       await transaction.update(user).set({ phone: data.phone }).where(eq(user.id, account.id));
       await transaction.insert(providerServiceArea).values([...new Set(data.postalCodes)].map((code) => ({ providerId: account.id, postalCode: code })));
       if (data.offerings.serviceIds.length) {
@@ -170,9 +202,7 @@ export const completeProviderSetup = createServerFn({ method: "POST" })
         if (existing) throw new Error("This category is already available. Choose it in the Services step.");
         await transaction.insert(categorySuggestion).values({ providerId: account.id, name });
       }
-      if (data.slot) await transaction.insert(providerAvailability).values({
-        providerId: account.id, startsAt: new Date(data.slot.startsAt), endsAt: new Date(data.slot.endsAt),
-      });
+      await transaction.delete(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
       await notifyAdmin(transaction, "A provider has submitted their details for review.");
     });
   });

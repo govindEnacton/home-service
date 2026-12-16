@@ -1,141 +1,155 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, House } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { z } from "zod";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { coverage, offeringSelection, phoneNumber, readSlot, splitPostalCodes, timeSlot } from "./provider-details";
-import { SlotFields } from "./provider-slot";
-import { completeProviderSetup, type getWorkspace } from "./workspace.functions";
+import { Progress } from "@/components/ui/progress";
+import { setupAnswer, splitPostalCodes } from "./provider-details";
+import { completeProviderSetup, saveSetupAnswer, type getWorkspace } from "./workspace.functions";
 
 export type ProviderWorkspace = Extract<Awaited<ReturnType<typeof getWorkspace>>, { role: "provider" }>;
 const steps = [
-  ["Contact details", "Customers can call you after you accept their request."],
-  ["Service area", "Enter your business address and the postal codes where you take jobs."],
-  ["Services", "Select the work you offer. An admin reviews each service before customers can book it."],
-  ["First visit slot", "Add a time you can visit a customer, or leave both fields empty and add availability later. All times are in India Standard Time."],
+  ["Contact", "What’s your contact number?", "Customers can call you after you accept their request."],
+  ["Services", "Which services do you offer?", "Choose all the services you provide. An admin reviews each one."],
+  ["Address", "What’s your business address?", "If you work from home, enter the address you work from."],
+  ["Coverage", "Which PIN codes do you cover?", "Customers in these areas can find your approved services."],
+  ["Review", "Review your details", "Check your answers before sending your profile and services for admin review."],
 ] as const;
-const draftSchema = z.object({
-  step: z.number().int().min(0).max(3), phone: z.string(), address: z.string(), codes: z.string(),
-  services: z.array(z.string()), suggestion: z.string(), start: z.string(), end: z.string(),
-});
+const review = steps.length - 1;
+const legacyDraft = z.object({ phone: z.string(), services: z.array(z.string()), suggestion: z.string(), address: z.string(), codes: z.string() });
 
-export function ProviderSetup({ workspace, signOut, signOutError }: { workspace: ProviderWorkspace; signOut: ReactNode; signOutError: boolean }) {
+export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
   const router = useRouter();
-  const storageKey = `provider-setup:${workspace.viewer.id}`;
-  const [draft, setDraft] = useState<z.infer<typeof draftSchema>>({
-    step: 0, phone: workspace.viewer.phone ?? "", address: "", codes: "", services: [], suggestion: "", start: "", end: "",
+  const { draft, catalog, viewer } = workspace;
+  const [answers, setAnswers] = useState({
+    phone: draft?.phone ?? viewer.phone ?? "", services: draft?.serviceIds ?? [], suggestion: draft?.suggestion ?? "",
+    address: draft?.address ?? "", codes: draft?.postalCodes?.join(", ") ?? "",
   });
+  const [revision, setRevision] = useState(draft?.revision ?? 0);
+  const [step, setStep] = useState(() => {
+    const missing = [draft?.phone, draft?.serviceIds, draft?.address, draft?.postalCodes].findIndex(value => value == null);
+    return missing === -1 ? review : missing;
+  });
+  const [open, setOpen] = useState(false);
+  const autoOpen = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [editing, setEditing] = useState(false);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  const { step } = draft;
+  const legacyKey = `provider-setup:${viewer.id}`;
 
+  const initialDraft = useRef(draft);
   useEffect(() => {
     try {
-      const saved = draftSchema.safeParse(JSON.parse(sessionStorage.getItem(storageKey) ?? "null"));
-      if (saved.success) setDraft(saved.data);
-    } catch { /* Setup also works with browser storage disabled. */ }
+      const old = legacyDraft.safeParse(JSON.parse(sessionStorage.getItem(legacyKey) ?? "null"));
+      if (old.success) {
+        const saved = initialDraft.current;
+        setAnswers({
+          phone: saved?.phone ?? old.data.phone, address: saved?.address ?? old.data.address,
+          services: saved?.serviceIds ?? old.data.services, suggestion: saved?.suggestion ?? old.data.suggestion,
+          codes: saved?.postalCodes?.join(", ") ?? old.data.codes,
+        });
+      }
+    } catch { /* Older drafts were stored in the browser. */ }
     setReady(true);
-  }, [storageKey]);
-  useEffect(() => {
-    if (ready) {
-      try { sessionStorage.setItem(storageKey, JSON.stringify(draft)); } catch { /* Storage is optional. */ }
-    }
-  }, [draft, ready, storageKey]);
-  useEffect(() => { if (ready) heading.current?.focus(); }, [ready, step]);
+    // Give the dashboard a moment on screen before presenting setup.
+    autoOpen.current = setTimeout(() => {
+      if (!document.querySelector('[role="dialog"][data-state="open"]')) setOpen(true);
+    }, 500);
+    return () => clearTimeout(autoOpen.current);
+  }, [legacyKey]);
+  useEffect(() => { if (open) heading.current?.focus({ preventScroll: true }); }, [open, step]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     setError("");
+    setBusy(true);
     try {
-      const area = { address: draft.address, postalCodes: splitPostalCodes(draft.codes) };
-      const offerings = { serviceIds: draft.services, suggestion: draft.suggestion };
-      if (step === 0) phoneNumber.parse(draft.phone);
-      if (step === 1) coverage.parse(area);
-      if (step === 2) {
-        offeringSelection.parse(offerings);
-        if (draft.suggestion.trim() && workspace.catalog.some(({ name }) => name.toLowerCase() === draft.suggestion.trim().toLowerCase())) {
-          throw new Error("This category is already available. Select it above.");
-        }
-      }
-      if (step < 3) {
-        setDraft({ ...draft, step: step + 1 });
+      if (step === review) {
+        await completeProviderSetup({ data: { revision } });
+        try { sessionStorage.removeItem(legacyKey); } catch { /* Storage is optional. */ }
+        await router.invalidate();
+        document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
         return;
       }
-      const slot = draft.start || draft.end ? timeSlot.parse(readSlot(draft.start, draft.end)) : undefined;
-      setBusy(true);
-      await completeProviderSetup({ data: { ...area, phone: draft.phone, offerings, slot } });
-      try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
-      await router.invalidate();
+      const options = [
+        { field: "phone", phone: answers.phone },
+        { field: "services", offerings: { serviceIds: answers.services, suggestion: answers.suggestion } },
+        { field: "address", address: answers.address },
+        { field: "postalCodes", postalCodes: splitPostalCodes(answers.codes) },
+      ];
+      const answer = setupAnswer.parse(options[step]);
+      const nextRevision = await saveSetupAnswer({ data: { revision, answer } });
+      setRevision(nextRevision);
+      setStep(editing ? review : step + 1);
+      setEditing(false);
     } catch (cause) {
       setError(cause instanceof z.ZodError ? cause.issues[0].message : cause instanceof Error ? cause.message : "Could not save your details. Try again.");
     } finally { setBusy(false); }
   }
 
-  return <div className="min-h-svh bg-background">
-    <header className="flex min-h-16 items-center justify-between border-b bg-card px-5 sm:px-9">
-      <span className="flex items-center gap-2 font-semibold"><House className="size-5" aria-hidden="true" />Home Service</span>{signOut}
-    </header>
-    <main className="mx-auto max-w-4xl px-5 py-8 sm:px-8 sm:py-14">
-      <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Set up your provider account</h1>
-      <p className="mt-2 text-sm text-muted-foreground sm:text-base">Help customers find you for the right job in their area.</p>
-      {signOutError && <Alert className="mt-4"><AlertDescription>Could not sign out. Try again.</AlertDescription></Alert>}
-      <div className="mt-7 grid items-start gap-5 md:grid-cols-[12rem_minmax(0,1fr)] md:gap-9">
-        <ol aria-label="Setup progress" className="grid grid-cols-4 gap-2 md:grid-cols-1 md:gap-3">
-          {steps.map(([name], index) => <li key={name} aria-current={index === step ? "step" : undefined}
-            className="flex flex-col gap-2 text-sm md:flex-row md:items-center">
-            <span className={`grid size-7 shrink-0 place-items-center rounded-full border text-xs font-semibold ${index <= step ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground"}`}>
-              {index < step ? <Check className="size-3.5" aria-label="Complete" /> : index + 1}
-            </span><span className={`hidden sm:inline ${index === step ? "font-semibold" : "text-muted-foreground"}`}>{name}</span>
-          </li>)}
-        </ol>
-        <Card>
-          <CardHeader>
-            <p className="text-xs font-medium text-muted-foreground">Step {step + 1} of 4</p>
-            <CardTitle><h2 tabIndex={-1} ref={heading} className="text-xl font-semibold outline-none">{steps[step][0]}</h2></CardTitle>
-            <CardDescription>{steps[step][1]}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={submit}><fieldset disabled={!ready || busy}><FieldGroup>
-              {step === 0 && <>
-                <div className="rounded-lg bg-muted px-3 py-2"><p className="font-medium">{workspace.viewer.name}</p><p className="wrap-anywhere text-muted-foreground">{workspace.viewer.email}</p></div>
-                <Field><FieldLabel htmlFor="setup-phone">Phone number</FieldLabel><Input id="setup-phone" type="tel" autoComplete="tel" maxLength={24} required
-                  value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></Field>
-              </>}
-              {step === 1 && <>
-                <Field><FieldLabel htmlFor="setup-address">Business address</FieldLabel><Input id="setup-address" autoComplete="street-address" maxLength={400} required
-                  value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} /></Field>
-                <Field><FieldLabel htmlFor="setup-codes">Service postal codes</FieldLabel><Input id="setup-codes" required placeholder="380001, 380002" aria-describedby="codes-hint"
-                  value={draft.codes} onChange={(e) => setDraft({ ...draft, codes: e.target.value })} /><p id="codes-hint" className="text-xs text-muted-foreground">Separate multiple postal codes with commas.</p></Field>
-              </>}
-              {step === 2 && <>
-                <div role="group" aria-label="Services offered" className="flex flex-wrap gap-2">
-                  {workspace.catalog.map(({ id, name }) => {
-                    const selected = draft.services.includes(id);
-                    return <Button key={id} type="button" variant={selected ? "default" : "outline"} aria-pressed={selected}
-                      onClick={() => setDraft({ ...draft, services: selected ? draft.services.filter((service) => service !== id) : [...draft.services, id] })}>
-                      {selected && <Check aria-hidden="true" />}{name}
-                    </Button>;
-                  })}
-                </div>
-                <Field><FieldLabel htmlFor="setup-suggestion">Missing a service?</FieldLabel><Input id="setup-suggestion" maxLength={80} placeholder="Suggest a new category" value={draft.suggestion}
-                  onChange={(e) => setDraft({ ...draft, suggestion: e.target.value })} /><p className="text-xs text-muted-foreground">Once an admin approves the category, you can add it in My services.</p></Field>
-              </>}
-              {step === 3 && <SlotFields start={draft.start} end={draft.end} required={false} onChange={(field, value) => setDraft({ ...draft, [field]: value })} />}
-              {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-              <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
-                {step > 0 && <Button type="button" variant="ghost" className="mr-auto" onClick={() => { setError(""); setDraft({ ...draft, step: step - 1 }); }}><ArrowLeft />Back</Button>}
-                <Button type="submit">{busy ? "Submitting…" : step === 3 ? "Submit for review" : "Continue"}{step < 3 && <ArrowRight />}</Button>
-              </div>
-            </FieldGroup></fieldset></form>
-          </CardContent>
-        </Card>
+  const [label, title, description] = steps[step];
+  const reviewRows = [
+    ["Phone number", answers.phone.trim()],
+    ["Services", [...catalog.filter(s => answers.services.includes(s.id)).map(s => s.name), answers.suggestion.trim() && `Suggested: ${answers.suggestion.trim()}`].filter(Boolean).join(", ")],
+    ["Business address", answers.address.trim()],
+    ["Service PIN codes", splitPostalCodes(answers.codes).join(", ")],
+  ];
+  return <Sheet open={open} onOpenChange={next => {
+    clearTimeout(autoOpen.current);
+    if (!busy) setOpen(next);
+  }}>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+      <p className="text-sm font-medium">Complete your provider profile to offer services.</p>
+      <SheetTrigger asChild><Button variant="outline">Continue setup</Button></SheetTrigger>
+    </div>
+    <SheetContent side="bottom" className="provider-setup-sheet w-full gap-0 overflow-hidden rounded-t-2xl data-[side=bottom]:h-[80dvh]"
+      onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus({ preventScroll: true }); }}>
+      <Progress className="h-1.5 shrink-0 rounded-none bg-border" value={(step + 1) / steps.length * 100}
+        aria-label="Setup progress" getValueLabel={() => `Step ${step + 1} of ${steps.length}`} />
+      <div className="flex items-center justify-between gap-3 border-b py-4 pr-16 pl-6 sm:pl-8">
+        <SheetTitle>Provider setup</SheetTitle>
+        <span className="text-sm text-muted-foreground">Step {step + 1} of {steps.length} · {label}</span>
       </div>
-    </main>
-  </div>;
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div key={step} className="provider-setup-step mx-auto grid min-h-full w-full max-w-xl content-center gap-6 px-6 py-8 sm:px-8 sm:py-10">
+          <div className="space-y-2">
+            <h2 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none sm:text-3xl">{title}</h2>
+            <SheetDescription>{description}</SheetDescription>
+          </div>
+          <form onSubmit={submit}><fieldset disabled={!ready || busy}><FieldGroup>
+            {step === 0 && <Field><FieldLabel htmlFor="setup-phone">Phone number</FieldLabel><Input id="setup-phone" type="tel" autoComplete="tel" maxLength={24} required value={answers.phone} onChange={e => setAnswers({ ...answers, phone: e.target.value })} /></Field>}
+            {step === 1 && <>
+              <div role="group" aria-label="Services offered" className="flex flex-wrap gap-2">{catalog.map(({ id, name }) => {
+                const selected = answers.services.includes(id);
+                return <Button type="button" key={id} variant={selected ? "default" : "outline"} aria-pressed={selected}
+                  onClick={() => setAnswers({ ...answers, services: selected ? answers.services.filter(s => s !== id) : [...answers.services, id] })}>
+                  {selected && <Check aria-hidden="true" />}{name}</Button>;
+              })}</div>
+              <Field><FieldLabel htmlFor="setup-suggestion">Missing a service?</FieldLabel><Input id="setup-suggestion" placeholder="Suggest a category (optional)" maxLength={80} value={answers.suggestion} onChange={e => setAnswers({ ...answers, suggestion: e.target.value })} />
+                <p className="text-xs text-muted-foreground">Once an admin approves the category, add it in My services.</p></Field>
+            </>}
+            {step === 2 && <Field><FieldLabel htmlFor="setup-address">Business address</FieldLabel><Input id="setup-address" autoComplete="street-address" maxLength={400} required value={answers.address} onChange={e => setAnswers({ ...answers, address: e.target.value })} /></Field>}
+            {step === 3 && <Field><FieldLabel htmlFor="setup-codes">Service PIN codes</FieldLabel><Input id="setup-codes" required placeholder="380001, 380002" aria-describedby="codes-hint" value={answers.codes} onChange={e => setAnswers({ ...answers, codes: e.target.value })} />
+              <p id="codes-hint" className="text-xs text-muted-foreground">Separate multiple PIN codes with commas.</p></Field>}
+            {step === review && <dl className="divide-y">{reviewRows.map(([name, value], i) => <div key={name} className="flex items-center justify-between gap-4 py-3 first:pt-0">
+              <div className="min-w-0"><dt className="text-xs text-muted-foreground">{name}</dt><dd className="mt-1 wrap-anywhere font-medium">{value}</dd></div>
+              <Button type="button" variant="ghost" size="sm" aria-label={`Edit ${name.toLowerCase()}`} onClick={() => {setError(""); setEditing(true); setStep(i);}}>Edit</Button>
+            </div>)}</dl>}
+            {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+            <div className="flex items-center justify-between gap-2 border-t pt-4">
+              {step > 0 && !editing && <Button type="button" variant="ghost" onClick={() => { setError(""); setStep(step - 1); }}><ArrowLeft />Back</Button>}
+              <Button type="submit" className="ml-auto">{busy ? "Saving…" : editing ? "Save changes" : step === review ? "Submit for review" : "Continue"}{step < review && <ArrowRight />}</Button>
+            </div>
+          </FieldGroup></fieldset></form>
+        </div>
+      </div>
+    </SheetContent>
+  </Sheet>;
 }
