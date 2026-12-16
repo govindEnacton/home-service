@@ -10,6 +10,7 @@ import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTi
 import { DashboardShell } from "./dashboard-shell";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionForm, formValue } from "./action-form";
+import { MappedAddressInput } from "./address-map";
 import { formatTime, RequestList, requestStatusLabels } from "./request-list";
 import { submitRequest, type getWorkspace } from "./workspace.functions";
 
@@ -65,6 +66,7 @@ function Overview({ workspace, search }: {
   const [selected, setSelected] = useState<Booking>();
   const trigger = useRef<HTMLButtonElement>(null);
   const postalField = useRef<HTMLInputElement>(null);
+  const bookingPostalField = useRef<HTMLInputElement>(null);
   const service = workspace.catalog.find((item) => item.id === search.serviceId);
   const retry = workspace.requests.find((request) => request.id === search.retry);
   const recent = workspace.requests.find(({ status }) => status === "accepted" || status === "in_progress" || status === "pending") ?? workspace.requests[0];
@@ -205,11 +207,10 @@ function Overview({ workspace, search }: {
                 <Field><FieldLabel htmlFor="booking-phone">Phone number</FieldLabel>
                   <Input id="booking-phone" name="phone" defaultValue={workspace.viewer.phone ?? ""} type="tel" autoComplete="tel" maxLength={24} required />
                 </Field>
-                <Field><FieldLabel htmlFor="job-address">Job address</FieldLabel>
-                  <Input id="job-address" name="address" defaultValue={retry?.address ?? workspace.profile?.address} autoComplete="street-address" maxLength={400} required />
-                </Field>
+                <MappedAddressInput id="job-address" label="Job address" defaultValue={retry?.address ?? workspace.profile?.address}
+                  postalField={bookingPostalField} disabled={busy} />
                 <Field><FieldLabel htmlFor="booking-postal">Job postal code</FieldLabel>
-                  <Input id="booking-postal" name="postalCode" defaultValue={search.postalCode} autoComplete="postal-code" pattern={postalPattern} maxLength={12} required />
+                  <Input ref={bookingPostalField} id="booking-postal" name="postalCode" defaultValue={search.postalCode} autoComplete="postal-code" pattern={postalPattern} maxLength={12} required />
                 </Field>
                 {workspace.profile?.address && <Field orientation="horizontal">
                   <Input id="save-default" name="saveDefault" type="checkbox" className="size-4 min-h-0 shrink-0 p-0" />

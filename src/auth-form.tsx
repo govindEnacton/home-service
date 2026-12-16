@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { House } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -8,16 +8,18 @@ import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { authRoutes, loginRoleHeader } from "@/lib/auth-routes";
 import { AuthBrandPanel } from "./auth-brand-panel";
+import type { ProviderPage } from "./provider-pages";
 
-type AuthFormProps = { role: "provider"; signup?: boolean } | { role: "admin"; signup?: false };
+type AuthFormProps = { role: "provider"; signup?: boolean; next?: ProviderPage } | { role: "admin"; signup?: false; next?: never };
 
 const portal = {
   provider: { label: "Provider" },
   admin: { label: "Admin", description: "Review provider profiles and service offerings." },
 };
 
-export function AuthForm({ role, signup = false }: AuthFormProps) {
+export function AuthForm({ role, signup = false, next }: AuthFormProps) {
   const navigate = useNavigate();
+  const hash = useLocation({ select: location => location.hash });
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -45,7 +47,11 @@ export function AuthForm({ role, signup = false }: AuthFormProps) {
                 ? await authClient.signUp.email({ name: String(form.get("name")), email, password, role })
                 : await authClient.signIn.email({ email, password }, { headers: { [loginRoleHeader]: role } });
               if (result.error) throw new Error(result.error.message || "Check your details and try again.");
-              await navigate({ to: "/dashboard" });
+              if (role === "provider") {
+                await navigate({ to: "/provider/$view", params: { view: next ?? "availability" }, hash: next === "requests" ? hash : undefined });
+              } else {
+                await navigate({ to: "/dashboard" });
+              }
             } catch (error) {
               setMessage(error instanceof Error ? error.message : "Could not connect. Try again.");
             } finally {

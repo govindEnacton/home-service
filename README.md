@@ -9,7 +9,7 @@ TanStack Start app for customers requesting home services, providers managing of
 3. Run `bun run db:migrate`, then `bun run dev`.
 4. Register a fresh account for the admin through `/provider/signup`. Before creating a customer or provider profile, run `bun run db:admin admin@example.com` with that account's email. This creates its admin profile. Then sign in at `/admin/login`.
 
-Providers sign in at `/provider/login` and register at `/provider/signup`.
+Providers sign in at `/provider/login` and register at `/provider/signup`. They land on `/provider/availability` unless sign-in was opened from a specific provider page. Select hourly slots from 8 AM to 8 PM IST, then choose **Save availability** to apply the selection to that date.
 
 ### Customer sign-in
 
@@ -35,12 +35,18 @@ Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` and restart the serv
 
 At least one configured sign-in method is required to use the customer portal. Set up Brevo before switching existing V1 customers to V2 so they can verify their existing email. Browser tests capture delivery at the Nodemailer boundary.
 
+### Address map
+
+**Pick on map** uses OpenStreetMap tiles and Photon address lookup without an API key. Click or tap to drop a pin, or use **Use my location** (requires browser permission and HTTPS or localhost). Review the address and choose **Add address** to fill the form. The browser sends map requests and the search text or selected coordinates to these services. Manual address entry is always available.
+
+The public endpoints are suitable for occasional use. For higher traffic, configure an OpenStreetMap-derived tile URL (`VITE_ADDRESS_TILE_URL`, with `{z}/{x}/{y}` placeholders) and a dedicated, browser-accessible Photon service (`VITE_ADDRESS_GEOCODER_URL`).
+
 ## V1 workflow
 
 1. A provider saves their profile and service area, submits an offering, and publishes availability slots. The admin approves the profile and offering. Providers can also suggest a new catalog category for admin review.
 2. A customer finds an approved offering by service and postal code, then enters contact and job details in the booking form. The form prefills their saved details for later requests. The assigned provider has 24 hours to accept and propose a slot or decline. The proposed slot is held until the earlier of 24 hours after the proposal and the slot start. The customer can confirm or ask for another time.
 3. When the provider arrives, the customer shows a one-time start code valid for ten minutes. The provider enters it and marks the visit complete when the work is done. Before the visit starts, the request can be cancelled according to its status. After it starts, either participant can end it early with a reason.
-4. Both dashboards receive updates through SSE and keep unread notifications in PostgreSQL. The running TanStack server checks request and hold expiry in the background. Slot labels show India Standard Time, and the availability form interprets inputs in the device timezone.
+4. Both dashboards receive updates through SSE and keep unread notifications in PostgreSQL. The running TanStack server checks request and hold expiry in the background. Availability and visit times use India Standard Time.
 
 ## Checks
 

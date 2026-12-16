@@ -1,20 +1,24 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { redirect } from "@tanstack/react-router";
-import { and, asc, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { coverage, formatProviderAddress, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
+import { coverage, formatProviderAddress, isAvailabilityHour, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
+import { providerPages, type ProviderPage } from "./provider-pages";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.uuid();
 
-async function requireUser(role?: "customer" | "provider" | "admin") {
+async function requireUser(role?: "customer" | "provider" | "admin", destination?: { page: ProviderPage; hash?: string }) {
   const session = await auth.api.getSession({ headers: getRequestHeaders() });
-  if (!session) throw redirect({ to: "/login" });
+  if (!session && destination) {
+    throw redirect({ to: "/provider/login", search: { next: destination.page }, hash: destination.hash, replace: true });
+  }
+  if (!session) throw redirect({ to: role === "provider" ? "/provider/login" : "/login" });
   if (role && session.user.role !== role) throw new Response("Forbidden", { status: 403 });
   if (session.user.role === "admin") {
     const [profile] = await db.select({ userId: adminProfile.userId }).from(adminProfile).where(eq(adminProfile.userId, session.user.id));
@@ -26,7 +30,7 @@ async function requireUser(role?: "customer" | "provider" | "admin") {
 function discoverableOfferings(database: Pick<typeof db, "select">, serviceId: string, postal: string, providerId?: string) {
   return database.select({ providerId: serviceProvider.userId, name: user.name,
     nextSlot: sql<string | null>`(select to_json(min(a.starts_at)) #>> '{}' from provider_availability a
-      where a.provider_id = ${serviceProvider.userId} and a.starts_at > now()
+      where a.provider_id = ${serviceProvider.userId} and a.starts_at > now() and a.status = 'available'
       and not exists (select 1 from visit v where v.provider_id = a.provider_id and v.starts_at = a.starts_at
         and v.released_at is null and (v.confirmed_at is not null or v.hold_until > now())))`,
   })
@@ -63,9 +67,10 @@ function requestsFor(accountId: string, isProvider: boolean) {
 }
 
 export const getWorkspace = createServerFn({ method: "GET" })
-  .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional() }))
+  .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional(), providerPage: z.enum(providerPages).optional(), hash: z.string().optional() }))
   .handler(async ({ data }) => {
-    const account = await requireUser();
+    const account = await requireUser(undefined, data.providerPage ? { page: data.providerPage, hash: data.hash } : undefined);
+    if (data.providerPage && account.role !== "provider") throw redirect({ to: "/dashboard", replace: true });
     const viewer = { name: account.name, phone: account.phone };
     const inbox = await db.select({ id: notification.id, message: notification.message, requestId: notification.requestId,
       readAt: notification.readAt, createdAt: notification.createdAt })
@@ -99,11 +104,11 @@ export const getWorkspace = createServerFn({ method: "GET" })
           .from(providerService).innerJoin(service, eq(service.id, providerService.serviceId))
           .where(and(eq(providerService.providerId, account.id), eq(providerService.active, true))).orderBy(asc(service.name)),
         requestsFor(account.id, true),
-        db.select({ startsAt: providerAvailability.startsAt, endsAt: providerAvailability.endsAt, reserved: sql<boolean>`exists (
+        db.select({ startsAt: providerAvailability.startsAt, endsAt: providerAvailability.endsAt, status: providerAvailability.status, reserved: sql<boolean>`exists (
           select 1 from visit v where v.provider_id = ${providerAvailability}.${sql.identifier("provider_id")}
           and v.starts_at = ${providerAvailability}.${sql.identifier("starts_at")}
           and v.released_at is null and (v.confirmed_at is not null or v.hold_until > now()))` })
-          .from(providerAvailability).where(and(eq(providerAvailability.providerId, account.id), gt(providerAvailability.endsAt, sql`now()`)))
+          .from(providerAvailability).where(eq(providerAvailability.providerId, account.id))
           .orderBy(asc(providerAvailability.startsAt)),
         db.select({ id: categorySuggestion.id, name: categorySuggestion.name, approval: categorySuggestion.approval, reason: categorySuggestion.rejectionReason })
           .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
@@ -275,13 +280,49 @@ export const submitRequest = createServerFn({ method: "POST" })
   });
 
 export const saveAvailability = createServerFn({ method: "POST" })
-  .validator(timeSlot)
+  .validator(z.array(timeSlot.safeExtend({ available: z.boolean() })).min(1).max(1500)
+    .refine(changes => new Set(changes.map(change => Date.parse(change.startsAt))).size === changes.length,
+      "Select each time slot only once."))
   .handler(async ({ data }) => {
     const provider = await requireUser("provider");
-    const startsAt = new Date(data.startsAt);
-    const endsAt = new Date(data.endsAt);
+    const changes = data.map(({ startsAt, endsAt, available }) => ({
+      startsAt: new Date(startsAt), endsAt: new Date(endsAt), available,
+    }));
+    const starts = changes.map(change => change.startsAt);
     try {
-      await db.insert(providerAvailability).values({ providerId: provider.id, startsAt, endsAt });
+      await db.transaction(async transaction => {
+        // Proposing a visit and changing slot status take the same calendar lock.
+        const [profile] = await transaction.select({ id: serviceProvider.userId }).from(serviceProvider)
+          .where(eq(serviceProvider.userId, provider.id)).for("no key update");
+        if (!profile) throw new Error("Save your provider profile first.");
+        const slots = await transaction.select().from(providerAvailability)
+          .where(and(eq(providerAvailability.providerId, provider.id), inArray(providerAvailability.startsAt, starts))).for("update");
+        const reservations = await transaction.select({ startsAt: visit.startsAt, confirmedAt: visit.confirmedAt, holdUntil: visit.holdUntil })
+          .from(visit).where(and(eq(visit.providerId, provider.id), inArray(visit.startsAt, starts), isNull(visit.releasedAt))).for("update");
+        const now = new Date();
+        const reserved = new Set(reservations.filter(visit => visit.confirmedAt || visit.holdUntil > now).map(visit => visit.startsAt.getTime()));
+        const savedSlots = new Map(slots.map(slot => [slot.startsAt.getTime(), slot]));
+        const openings: Date[] = [];
+        const closings: Date[] = [];
+        const additions: (typeof providerAvailability.$inferInsert)[] = [];
+        for (const { startsAt, endsAt, available } of changes) {
+          if (startsAt <= now) throw new Error("Elapsed slots can’t be changed.");
+          if (reserved.has(startsAt.getTime())) throw new Error("Held or booked slots can’t be changed.");
+          const slot = savedSlots.get(startsAt.getTime());
+          if (slot) {
+            if (slot.endsAt.getTime() !== endsAt.getTime()) throw new Error("That time overlaps an existing availability slot.");
+            (available ? openings : closings).push(startsAt);
+          } else {
+            if (!isAvailabilityHour(startsAt, endsAt)) throw new Error("Choose a one-hour slot between 8 AM and 8 PM IST.");
+            if (available) additions.push({ providerId: provider.id, startsAt, endsAt });
+          }
+        }
+        if (openings.length) await transaction.update(providerAvailability).set({ status: "available" })
+          .where(and(eq(providerAvailability.providerId, provider.id), inArray(providerAvailability.startsAt, openings)));
+        if (closings.length) await transaction.update(providerAvailability).set({ status: "unavailable" })
+          .where(and(eq(providerAvailability.providerId, provider.id), inArray(providerAvailability.startsAt, closings)));
+        if (additions.length) await transaction.insert(providerAvailability).values(additions);
+      });
     } catch (error) {
       const code = (error as { cause?: { code?: string } }).cause?.code;
       if (code === "23P01" || code === "23505") throw new Error("That time overlaps an existing availability slot.");

@@ -9,6 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from 
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { AddressPicker } from "./address-map";
 import { coverage, formatProviderAddress, setupAnswer, splitPostalCodes } from "./provider-details";
 import { completeProviderSetup, saveSetupAnswer, type getWorkspace } from "./workspace.functions";
 
@@ -166,6 +167,16 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
                 <p className="text-xs text-muted-foreground">If approved, this category is added to My services for offering review.</p></Field>
             </>}
             {step === 2 && <div className="grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2"><AddressPicker disabled={!ready || busy} onSelect={address => {
+                setAnswers(current => ({
+                  ...current,
+                  address: address.address.slice(0, 400) || current.address,
+                  area: address.area.slice(0, 100) || current.area,
+                  city: address.city.slice(0, 100) || current.city,
+                  state: address.state.slice(0, 100) || current.state,
+                }));
+                setError("");
+              }} /></div>
               {addressFields.map(({ key, label, autoComplete, maxLength }) => <Field key={key} className={key === "address" || key === "area" ? "sm:col-span-2" : undefined}>
                 <FieldLabel htmlFor={`setup-${key}`}>{label}</FieldLabel>
                 <Input id={`setup-${key}`} autoComplete={autoComplete} maxLength={maxLength} required value={answers[key]}

@@ -31,12 +31,17 @@ export function splitPostalCodes(value: string) {
   return [...new Set(value.split(",").map((code) => code.trim().toUpperCase()).filter(Boolean))];
 }
 
-// Both input and agenda use Indian Standard Time, independent of the device timezone.
-export function readSlot(start: string, end: string) {
-  const parse = (value: string) => {
-    const date = new Date(value + "+05:30");
-    if (!Number.isFinite(date.getTime())) throw new Error("Enter both a start and an end time.");
-    return date.toISOString();
-  };
-  return { startsAt: parse(start), endsAt: parse(end) };
+export const availabilityHours = { start: 8, end: 20 };
+const hourInMilliseconds = 3_600_000;
+
+export function availabilityHour(day: string, hour: number) {
+  const startsAt = new Date(`${day}T${String(hour).padStart(2, "0")}:00:00+05:30`);
+  return { startsAt, endsAt: new Date(startsAt.getTime() + hourInMilliseconds) };
+}
+
+export function isAvailabilityHour(startsAt: Date, endsAt: Date) {
+  const localStart = startsAt.getTime() + 5.5 * hourInMilliseconds;
+  const hour = new Date(localStart).getUTCHours();
+  return localStart % hourInMilliseconds === 0 && hour >= availabilityHours.start && hour < availabilityHours.end
+    && endsAt.getTime() - startsAt.getTime() === hourInMilliseconds;
 }

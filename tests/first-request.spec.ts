@@ -10,13 +10,14 @@ const password = "a-long-test-password";
 const postalCode = "380001";
 
 test.use({ timezoneId: "Asia/Kolkata" });
+const scheduleDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+const scheduleTime = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 // Give each simulated device its own address on the loopback-only test server.
 const deviceHeaders = () => ({ "x-forwarded-for": `10.${randomInt(256)}.${randomInt(256)}.${randomInt(256)}` });
 
 function futureSlot(day: number, hour: string) {
-  const tomorrow = new Date(Date.now() + day * 86_400_000).toISOString().slice(0, 10);
-  return `${tomorrow}T${hour}`;
+  return `${scheduleDate.format(Date.now() + day * 86_400_000)}T${hour}`;
 }
 
 async function signUpProvider(page: Page, name: string, email: string) {
@@ -27,7 +28,7 @@ async function signUpProvider(page: Page, name: string, email: string) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/dashboard/);
+  await expect(page).toHaveURL(/\/provider\/availability$/);
 }
 
 async function fillBusinessAddress(page: Page, street: string) {
@@ -36,6 +37,81 @@ async function fillBusinessAddress(page: Page, street: string) {
   await page.getByLabel("City", { exact: true }).fill("Ahmedabad");
   await page.getByLabel("State or union territory").fill("Gujarat");
 }
+
+function mappedPlace(housenumber: string, postcode: string) {
+  return {
+    features: [{
+      geometry: { coordinates: [72.56, 23.03] },
+      properties: { type: "house", street: "Workshop Lane", housenumber, district: "Navrangpura", city: "Ahmedabad", state: "Gujarat", postcode },
+    }],
+  };
+}
+
+async function findAddressOnMap(page: Page) {
+  await page.route("https://tile.openstreetmap.org/**", route => route.fulfill({ status: 204 }));
+  await page.route("https://photon.komoot.io/api/**", route => route.fulfill({ json: mappedPlace("8", "380009") }));
+  await page.getByRole("button", { name: "Pick on map" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose an address on the map" });
+  const search = picker.getByRole("searchbox", { name: "Search for a place" });
+  await search.fill("Workshop Lane");
+  await search.press("Enter");
+  await picker.getByRole("button", { name: /8 Workshop Lane/ }).click();
+  return picker;
+}
+
+test("the address map picks the clicked point and lets providers clear or replace the pin", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.context().grantPermissions(["geolocation"]);
+  await page.context().setGeolocation({ latitude: 23.03, longitude: 72.56 });
+  await page.route("https://tile.openstreetmap.org/**", route => route.fulfill({ status: 204 }));
+  await page.route("https://photon.komoot.io/reverse/**", route => route.fulfill({ json: mappedPlace("10", postalCode) }));
+
+  await signUpProvider(page, "Map Provider", `map-provider-${Date.now()}@example.test`);
+  const setup = page.getByRole("dialog", { name: "Provider setup" });
+  const next = setup.getByRole("button", { name: "Continue" });
+  await setup.getByLabel("Phone number").fill("9999900000");
+  await next.click();
+  await setup.getByRole("button", { name: "Cleaning", exact: true }).click();
+  await next.click();
+  const openMap = setup.getByRole("button", { name: "Pick on map" });
+  const picker = page.getByRole("dialog", { name: "Choose an address on the map" });
+  await openMap.click();
+  await expect(picker.getByRole("button", { name: "Close map" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(openMap).toBeFocused();
+  await expect(setup.getByLabel("House number and street")).toHaveValue("");
+  await openMap.click();
+  await expect(picker.getByRole("searchbox")).toBeEnabled();
+
+  const map = picker.getByRole("region", { name: "Address map" });
+  const lookupPin = (act: () => Promise<void>) => Promise.all([
+    page.waitForRequest("https://photon.komoot.io/reverse/**", { timeout: 3_000 }),
+    act(),
+  ]).then(([request]) => new URL(request.url()).searchParams);
+  const point = await lookupPin(() => map.click({ position: { x: 235, y: 65 } }));
+  expect(Number(point.get("lat"))).toBeGreaterThan(22.2);
+  expect(Number(point.get("lon"))).toBeGreaterThan(79.2);
+  await expect(map.locator(".leaflet-marker-icon")).toBeVisible();
+  await expect(picker.getByText(/10 Workshop Lane, Navrangpura/)).toBeVisible();
+
+  const add = picker.getByRole("button", { name: "Add address" });
+  await picker.getByRole("button", { name: "Clear pin" }).click();
+  await expect(map.locator(".leaflet-marker-icon")).toHaveCount(0);
+  await expect(add).toBeDisabled();
+
+  const center = await lookupPin(() => picker.getByRole("button", { name: "Place pin" }).click());
+  expect(Number(center.get("lat"))).toBeCloseTo(22);
+  expect(Number(center.get("lon"))).toBeCloseTo(79);
+  const device = await lookupPin(() => picker.getByRole("button", { name: "Use my location" }).click());
+  expect(Number(device.get("lat"))).toBeCloseTo(23.03);
+  expect(Number(device.get("lon"))).toBeCloseTo(72.56);
+  await add.click();
+  await expect(picker).toHaveCount(0);
+  await expect(setup.getByLabel("House number and street")).toHaveValue("10 Workshop Lane");
+  await expect(setup.getByLabel("Area or locality")).toHaveValue("Navrangpura");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+});
 
 async function onboardProvider(page: Page, address: string, service: string, firstSlot = false) {
   await expect(page.getByRole("heading", { name: "What’s your contact number?" })).toBeVisible();
@@ -53,24 +129,34 @@ async function onboardProvider(page: Page, address: string, service: string, fir
   await page.getByLabel("Service PIN codes").fill(postalCode);
   await next.click();
   await expect(page.getByRole("heading", { name: "Review your details" })).toBeVisible();
-  await expect(page.getByLabel("Slot start")).toHaveCount(0);
   await page.getByRole("button", { name: "Submit for review" }).click();
   await expect(page.getByRole("heading", { name: "Availability", exact: true })).toBeVisible();
   if (firstSlot) {
-    await page.getByRole("button", { name: "Add a time slot", exact: true }).click();
-    await page.getByLabel("Slot start").fill(futureSlot(1, "14:00"));
-    await page.getByLabel("Slot end").fill(futureSlot(1, "16:00"));
-    await page.getByRole("button", { name: "Add slot", exact: true }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await selectScheduleDay(page, 1);
+    await scheduleSlot(page, 1, "14:00", "15:00").click();
+    await saveSchedule(page);
   }
+}
+
+function scheduleSlot(page: Page, day: number, start: string, end: string) {
+  const range = [start, end].map(time => scheduleTime.format(new Date(futureSlot(day, time) + "+05:30"))).join(" – ");
+  return page.getByRole("button", { name: range, exact: true });
+}
+
+async function saveSchedule(page: Page) {
+  await page.getByRole("button", { name: "Save availability", exact: true }).click();
+  await expect(page.getByText("Availability saved.", { exact: true })).toBeVisible();
 }
 
 async function selectScheduleDay(page: Page, daysAhead: number) {
   const date = new Date(futureSlot(daysAhead, "12:00") + "+05:30");
   const name = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(date);
-  const day = page.getByRole("button", { name, exact: true });
+  const datePicker = page.getByRole("group", { name: "Select day" });
+  await expect(datePicker).toBeVisible();
+  const day = datePicker.getByRole("button", { name, exact: true });
   if (await day.count() === 0) await page.getByRole("button", { name: "Next week" }).click();
   await day.click();
+  await expect(day).toHaveAttribute("aria-pressed", "true");
 }
 
 async function signInAdmin(page: Page, request: APIRequestContext) {
@@ -101,13 +187,47 @@ test("a customer and provider book, start, and complete a visit with live update
   await signUpProvider(provider, providerName, `provider-${suffix}@example.test`);
   await onboardProvider(provider, "25 Private Provider Road", "Plumbing", true);
   await selectScheduleDay(provider, 1);
-  await expect(provider.locator("#availability").getByText("Open for booking")).toBeVisible();
-  await provider.getByRole("button", { name: "Add a time slot", exact: true }).click();
-  await provider.getByLabel("Slot start").fill(futureSlot(2, "14:00"));
-  await provider.getByLabel("Slot end").fill(futureSlot(2, "16:00"));
-  await provider.getByRole("button", { name: "Add slot", exact: true }).click();
-  await expect(provider.getByRole("dialog")).toHaveCount(0);
-  await expect(provider.locator("#availability").getByText("Open for booking")).toBeVisible();
+  const grid = provider.getByRole("list", { name: "Hourly availability" });
+  await expect(grid.getByRole("listitem")).toHaveCount(12);
+  const { user: providerAccount } = await (await provider.request.get("/api/auth/get-session")).json();
+  const legacyDatabase = postgres(process.env.TEST_DATABASE_URL!);
+  try {
+    await legacyDatabase`insert into provider_availability (provider_id, starts_at, ends_at, status) values
+      (${providerAccount.id}, ${futureSlot(1, "13:30") + "+05:30"}, ${futureSlot(1, "13:45") + "+05:30"}, 'available'),
+      (${providerAccount.id}, ${futureSlot(1, "15:00") + "+05:30"}, ${futureSlot(1, "16:00") + "+05:30"}, 'busy')`;
+  } finally {
+    await legacyDatabase.end();
+  }
+  await provider.reload();
+  await selectScheduleDay(provider, 1);
+  const custom = provider.getByRole("list", { name: "Custom slots" });
+  await expect(custom.getByText("Available", { exact: true })).toBeVisible();
+  await expect(grid.getByText("Overlaps custom slot", { exact: true })).toBeVisible();
+  await expect(scheduleSlot(provider, 1, "15:00", "16:00")).toHaveText(/Unavailable/);
+  await expect(provider.getByText("Busy", { exact: true })).toHaveCount(0);
+  await scheduleSlot(provider, 1, "13:30", "13:45").click();
+  const afternoon = [scheduleSlot(provider, 1, "16:00", "17:00"), scheduleSlot(provider, 1, "17:00", "18:00")];
+  for (const slot of afternoon) await slot.click();
+  await expect(grid.getByText("Selected", { exact: true })).toHaveCount(2);
+  await saveSchedule(provider);
+  await expect(custom.getByText("Unavailable", { exact: true })).toBeVisible();
+  await provider.reload();
+  await selectScheduleDay(provider, 1);
+  for (const slot of afternoon) {
+    await expect(slot).toHaveAttribute("aria-pressed", "true");
+    await slot.click();
+  }
+  await saveSchedule(provider);
+  await provider.getByRole("button", { name: "Select all", exact: true }).click();
+  await expect(grid.getByRole("button", { pressed: false })).toHaveCount(0);
+  await provider.getByRole("button", { name: "Clear all", exact: true }).click();
+  await expect(grid.getByRole("button", { pressed: true })).toHaveCount(0);
+  await provider.getByLabel("Select date", { exact: true }).fill(futureSlot(2, "12:00").slice(0, 10));
+  await expect(provider.getByRole("button", { name: "Save availability", exact: true })).toBeDisabled();
+  await scheduleSlot(provider, 2, "14:00", "15:00").click();
+  await saveSchedule(provider);
+  await selectScheduleDay(provider, 1);
+  await expect(grid.getByRole("button", { pressed: true })).toHaveCount(1);
 
   await submitCode(customer, await requestCode(customer, `customer-${suffix}@example.test`));
   await expect(customer.getByRole("heading", { name: "Find home services" })).toBeVisible();
@@ -146,6 +266,10 @@ test("a customer and provider book, start, and complete a visit with live update
   await match.getByRole("button", { name: "Book provider" }).click();
   const booking = customer.getByRole("dialog");
   await expect(booking.getByLabel("Job postal code")).toHaveValue(postalCode);
+  const picker = await findAddressOnMap(customer);
+  await picker.getByRole("button", { name: "Add address" }).click();
+  await expect(booking.getByLabel("Job address")).toHaveValue("8 Workshop Lane, Navrangpura, Ahmedabad, Gujarat");
+  await expect(booking.getByLabel("Job postal code")).toHaveValue("380009");
   await expect(booking.getByLabel("Full name")).toHaveValue("");
   await booking.getByLabel("Full name").fill("Test Customer");
   await booking.getByLabel("Phone number").fill("9999900000");
@@ -178,12 +302,14 @@ test("a customer and provider book, start, and complete a visit with live update
   await provider.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Close", exact: true }).click();
 
   await provider.getByRole("link", { name: `Review ${description}` }).click();
+  await expect(provider).toHaveURL(/\/provider\/requests#request-/);
   const incoming = provider.locator("#requests li").filter({ hasText: description });
   await expect(incoming.getByText("Pending", { exact: true })).toBeVisible();
   await expect(incoming.getByText(postalCode, { exact: true })).toBeVisible();
   expect(await provider.content()).not.toContain(privateAddress);
   const outgoing = customer.locator("#requests li").filter({ hasText: description });
   await expect(incoming.getByLabel("Visit slot").locator("optgroup")).toHaveCount(2);
+  await expect(incoming.getByLabel("Visit slot").locator("optgroup option")).toHaveCount(2);
   await incoming.getByLabel("Visit slot").selectOption({ index: 1 });
   await incoming.getByRole("button", { name: "Accept and propose" }).click();
   await expect(outgoing.getByText("Proposed visit", { exact: true })).toBeVisible();
@@ -197,7 +323,7 @@ test("a customer and provider book, start, and complete a visit with live update
   await expect(incoming.getByText("Confirmed visit", { exact: true })).toBeVisible();
   await provider.getByRole("link", { name: "Availability", exact: true }).click();
   await selectScheduleDay(provider, 2);
-  await expect(provider.locator("#availability").getByText("Confirmed visit")).toBeVisible();
+  await expect(provider.locator("#availability").getByText("Booked", { exact: true })).toBeVisible();
   await provider.setViewportSize({ width: 1280, height: 800 });
   await provider.screenshot({ path: test.info().outputPath("provider-desktop.png"), animations: "disabled", fullPage: true });
   await provider.setViewportSize({ width: 390, height: 844 });
@@ -273,7 +399,7 @@ test("a customer and provider book, start, and complete a visit with live update
     const first = await sendAnother(firstDetails);
     await sendAnother(secondDetails);
     const peer = await providerContext.newPage();
-    await peer.goto("/dashboard?view=requests");
+    await peer.goto("/provider/requests");
     const second = peer.locator("#requests li").filter({ hasText: secondDetails });
     await first.getByLabel("Visit slot").selectOption({ index: 1 });
     await second.getByLabel("Visit slot").selectOption({ index: 1 });
@@ -461,7 +587,17 @@ test("a provider can submit multiple services and a category suggestion from a p
     await otherDevice.screenshot({ path: test.info().outputPath("provider-setup-desktop.png") });
   } finally { await otherDevice.close(); }
   await expect(page.getByLabel("House number and street")).toHaveValue("Earlier workshop");
-  await fillBusinessAddress(page, "10 Workshop Lane");
+  await findAddressOnMap(page);
+  await page.route("https://photon.komoot.io/reverse/**", route => route.fulfill({ json: mappedPlace("10", postalCode) }));
+  const reverse = page.waitForRequest("https://photon.komoot.io/reverse/**");
+  await page.getByRole("region", { name: "Address map" }).click({ position: { x: 160, y: 120 } });
+  await reverse;
+  await page.getByRole("button", { name: "Add address" }).click();
+  await expect(page.getByLabel("House number and street")).toHaveValue("10 Workshop Lane");
+  await expect(page.getByLabel("Area or locality")).toHaveValue("Navrangpura");
+  await expect(page.getByLabel("City", { exact: true })).toHaveValue("Ahmedabad");
+  await expect(page.getByLabel("State or union territory")).toHaveValue("Gujarat");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await next.click();
   await page.getByLabel("Service PIN codes").fill("380001, ?");
   await next.click();

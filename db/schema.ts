@@ -123,6 +123,8 @@ export const providerService = pgTable(
   ],
 );
 
+export const availabilityStatus = pgEnum("availability_status", ["available", "busy", "unavailable"]);
+
 export const providerAvailability = pgTable(
   "provider_availability",
   {
@@ -131,6 +133,7 @@ export const providerAvailability = pgTable(
       .references(() => serviceProvider.userId, { onDelete: "cascade" }),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    status: availabilityStatus("status").default("available").notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.providerId, table.startsAt, table.endsAt] }),

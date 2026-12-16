@@ -16,6 +16,8 @@ import { Route as PageRouteImport } from './routes/page'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AdminLoginRouteImport } from './routes/admin/login'
 import { Route as ApiUpdatesRouteImport } from './routes/api/updates'
+import { Route as ProviderIndexRouteImport } from './routes/provider/index'
+import { Route as ProviderViewRouteImport } from './routes/provider/$view'
 import { Route as ProviderLoginRouteImport } from './routes/provider/login'
 import { Route as ProviderSignupRouteImport } from './routes/provider/signup'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -55,6 +57,16 @@ const ApiUpdatesRoute = ApiUpdatesRouteImport.update({
   path: '/api/updates',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProviderIndexRoute = ProviderIndexRouteImport.update({
+  id: '/provider/',
+  path: '/provider/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProviderViewRoute = ProviderViewRouteImport.update({
+  id: '/provider/$view',
+  path: '/provider/$view',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProviderLoginRoute = ProviderLoginRouteImport.update({
   id: '/provider/login',
   path: '/provider/login',
@@ -79,8 +91,10 @@ export interface FileRoutesByFullPath {
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/provider/$view': typeof ProviderViewRoute
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
+  '/provider/': typeof ProviderIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
@@ -91,8 +105,10 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/provider/$view': typeof ProviderViewRoute
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
+  '/provider': typeof ProviderIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesById {
@@ -104,8 +120,10 @@ export interface FileRoutesById {
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/provider/$view': typeof ProviderViewRoute
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
+  '/provider/': typeof ProviderIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
@@ -118,8 +136,10 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin/login'
     | '/api/updates'
+    | '/provider/$view'
     | '/provider/login'
     | '/provider/signup'
+    | '/provider/'
     | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -130,8 +150,10 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin/login'
     | '/api/updates'
+    | '/provider/$view'
     | '/provider/login'
     | '/provider/signup'
+    | '/provider'
     | '/api/auth/$'
   id:
     | '__root__'
@@ -142,8 +164,10 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin/login'
     | '/api/updates'
+    | '/provider/$view'
     | '/provider/login'
     | '/provider/signup'
+    | '/provider/'
     | '/api/auth/$'
   fileRoutesById: FileRoutesById
 }
@@ -155,8 +179,10 @@ export interface RootRouteChildren {
   SignupRoute: typeof SignupRoute
   AdminLoginRoute: typeof AdminLoginRoute
   ApiUpdatesRoute: typeof ApiUpdatesRoute
+  ProviderViewRoute: typeof ProviderViewRoute
   ProviderLoginRoute: typeof ProviderLoginRoute
   ProviderSignupRoute: typeof ProviderSignupRoute
+  ProviderIndexRoute: typeof ProviderIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
@@ -211,6 +237,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiUpdatesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/provider/': {
+      id: '/provider/'
+      path: '/provider'
+      fullPath: '/provider/'
+      preLoaderRoute: typeof ProviderIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/provider/$view': {
+      id: '/provider/$view'
+      path: '/provider/$view'
+      fullPath: '/provider/$view'
+      preLoaderRoute: typeof ProviderViewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/provider/login': {
       id: '/provider/login'
       path: '/provider/login'
@@ -243,8 +283,10 @@ const rootRouteChildren: RootRouteChildren = {
   SignupRoute: SignupRoute,
   AdminLoginRoute: AdminLoginRoute,
   ApiUpdatesRoute: ApiUpdatesRoute,
+  ProviderViewRoute: ProviderViewRoute,
   ProviderLoginRoute: ProviderLoginRoute,
   ProviderSignupRoute: ProviderSignupRoute,
+  ProviderIndexRoute: ProviderIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport

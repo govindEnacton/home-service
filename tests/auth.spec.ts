@@ -33,17 +33,17 @@ test("providers sign in through their own page", async ({ page, request }) => {
       await page.goto("/dashboard");
       await expect(page).toHaveURL(/\/login$/);
     } else {
-      await expect(page).toHaveURL(/\/dashboard$/);
+      await expect(page).toHaveURL(/\/provider\/availability$/);
       await expect(page.getByRole("heading", { name: "What’s your contact number?" })).toBeVisible();
     }
   }
 
   await page.goBack();
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/provider\/availability$/);
 
   for (const path of Object.values(authRoutes).flatMap((routes) => Object.values(routes))) {
     await page.goto(path);
-    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page).toHaveURL(/\/provider\/availability$/);
   }
 
   await page.getByRole("dialog", { name: "Provider setup" }).getByRole("button", { name: "Close" }).click();
@@ -54,6 +54,16 @@ test("providers sign in through their own page", async ({ page, request }) => {
   await signupLink.click();
   await expect(page).toHaveURL(new RegExp(`${signup}$`));
   await expect(page.getByRole("heading", { name: `Create a provider account` })).toBeVisible();
+
+  const requestHash = `request-${randomUUID()}`;
+  await page.goto(`/provider/requests#${requestHash}`);
+  await expect(page).toHaveURL(/\/provider\/login\?next=requests/);
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/provider/requests#${requestHash}$`));
+  await page.goto(`/dashboard?view=requests#${requestHash}`);
+  await expect(page).toHaveURL(new RegExp(`/provider/requests#${requestHash}$`));
 });
 
 test("one email-code screen creates a customer and returns them to the same account", async ({ page, request }) => {

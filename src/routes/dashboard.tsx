@@ -1,88 +1,50 @@
-import { useEffect, useId, useState } from "react";
-import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { useId } from "react";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { House, ShieldCheck, Wrench } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import { authClient } from "@/lib/auth-client";
-import { authRoutes } from "@/lib/auth-routes";
-import { getWorkspace, markInboxRead, reviewCategory, reviewProvider, saveProfile } from "../workspace.functions";
+import { getWorkspace, markInboxRead, reviewCategory, reviewProvider } from "../workspace.functions";
 import { StatusBadge } from "../status-badge";
 import { ActionForm, formValue } from "../action-form";
-import { splitPostalCodes } from "../provider-details";
-import { ProviderDashboard } from "../provider-dashboard";
-import type { DashboardView } from "../dashboard-shell";
+import { ProfileForm, useDashboardActions } from "../dashboard-common";
+import { DashboardError, DashboardPending } from "../dashboard-state";
+import { isProviderPage, type ProviderPage } from "../provider-pages";
 import { CustomerDashboard, type CustomerDashboardSearch } from "../customer-dashboard";
 
 export const Route = createFileRoute("/dashboard")({
-  validateSearch: (search: Record<string, unknown>): Omit<CustomerDashboardSearch, "view"> & { view?: DashboardView } => ({
-    view: search.view === "profile" || search.view === "requests" || search.view === "overview" || search.view === "availability" || search.view === "services" ? search.view : undefined,
+  validateSearch: (search: Record<string, unknown>): Omit<CustomerDashboardSearch, "view"> & { view?: ProviderPage } => ({
+    view: isProviderPage(search.view) ? search.view : undefined,
     serviceId: typeof search.serviceId === "string" ? search.serviceId : undefined,
     postalCode: typeof search.postalCode === "string" ? search.postalCode : undefined,
     retry: typeof search.retry === "string" ? search.retry : undefined,
   }),
-  loaderDeps: ({ search: { serviceId, postalCode } }) => ({ serviceId, postalCode }),
-  loader: ({ deps }) => getWorkspace({ data: deps }),
+  loaderDeps: ({ search: { serviceId, postalCode, view } }) => ({ serviceId, postalCode, view }),
+  loader: async ({ deps: { serviceId, postalCode, view }, location }) => {
+    const workspace = await getWorkspace({ data: { serviceId, postalCode } });
+    if (workspace.role === "provider") {
+      throw redirect({ to: "/provider/$view", params: { view: view ?? "availability" }, hash: location.hash, replace: true });
+    }
+    return workspace;
+  },
   component: Dashboard,
   errorComponent: DashboardError,
-  pendingComponent: () => <div className="mx-auto max-w-5xl space-y-4 p-8"><Skeleton className="h-9 w-56" /><Skeleton className="h-32 w-full" /></div>,
+  pendingComponent: DashboardPending,
 });
 
 type Workspace = Awaited<ReturnType<typeof getWorkspace>>;
 type WorkspaceFor<Role extends Workspace["role"]> = Extract<Workspace, { role: Role }>;
-function DashboardError() {
-  const router = useRouter();
-  return <main className="mx-auto max-w-lg px-5 py-12">
-    <Card>
-      <CardHeader>
-        <CardTitle><h1>Couldn’t load your dashboard</h1></CardTitle>
-        <CardDescription>Try again to reload your profile and requests.</CardDescription>
-      </CardHeader>
-      <CardContent><Button onClick={() => void router.invalidate()}>Try again</Button></CardContent>
-    </Card>
-  </main>;
-}
-
 function Dashboard() {
   const workspace = Route.useLoaderData();
   const search = Route.useSearch();
-  const router = useRouter();
-  useEffect(() => {
-    const stream = new EventSource("/api/updates");
-    const refresh = () => void router.invalidate();
-    stream.addEventListener("workspace", refresh);
-    return () => stream.close();
-  }, [router]);
-  const navigate = useNavigate();
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutError, setSignOutError] = useState(false);
-  const signOut = (
-    <Button variant="outline" disabled={signingOut} onClick={async () => {
-      setSigningOut(true);
-      setSignOutError(false);
-      try {
-        const result = await authClient.signOut();
-        if (result.error) throw new Error();
-        await navigate({ to: authRoutes[workspace.role].login });
-      } catch {
-        setSignOutError(true);
-      } finally {
-        setSigningOut(false);
-      }
-    }}>{signingOut ? "Signing out…" : "Sign out"}</Button>
-  );
+  const { signOut, signOutError } = useDashboardActions(workspace.role);
   if (workspace.role === "customer") {
     return <CustomerDashboard workspace={workspace} search={{ ...search, view: search.view === "requests" || search.view === "profile" ? search.view : undefined }} signOut={signOut} signOutError={signOutError}
       profileForm={<ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone}
         name={workspace.viewer.name} defaultPostalCode={workspace.profile?.postalCode} />} />;
-  }
-  if (workspace.role === "provider") {
-    return <ProviderDashboard workspace={workspace} view={search.view} signOut={signOut} signOutError={signOutError}
-      profileForm={<ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone} areas={workspace.areas} />} />;
   }
   const unread = workspace.inbox.filter((item) => !item.readAt).length;
   const sectionLinks = [["profiles", "Provider profiles"], ["offerings", "Service offerings"], ["categories", "Category suggestions"], ["inbox", "Notifications"]];
@@ -111,34 +73,6 @@ function Dashboard() {
       </div>
     </>
   );
-}
-
-function ProfileForm({ address, phone, areas, name, defaultPostalCode }: {
-  address?: string | null; phone?: string | null; areas?: string[]; name?: string; defaultPostalCode?: string | null;
-}) {
-  return <Card id="profile">
-    <CardHeader><CardTitle><h2>{areas ? "Provider profile" : "Customer profile"}</h2></CardTitle>
-      <CardDescription>{areas ? "Set your contact details and the postal codes where you take jobs." : "Manage the contact details and default address used when booking a service."}</CardDescription></CardHeader>
-    <CardContent>
-      <ActionForm success="Profile saved." onAction={(form) => saveProfile({ data: {
-        address: formValue(form, "address"), phone: formValue(form, "phone"),
-        name: areas ? undefined : formValue(form, "name"),
-        postalCode: areas ? undefined : formValue(form, "defaultPostalCode").trim() || null,
-        postalCodes: splitPostalCodes(formValue(form, "postalCodes")),
-      } })}>
-        {(busy) => <FieldGroup>
-          {!areas && <Field><FieldLabel htmlFor="profile-name">Full name</FieldLabel><Input id="profile-name" name="name" defaultValue={name} autoComplete="name" maxLength={100} required /></Field>}
-          <Field><FieldLabel htmlFor="profile-address">Profile address</FieldLabel><Input id="profile-address" name="address" defaultValue={address ?? ""} maxLength={400} required /></Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field><FieldLabel htmlFor="phone">Phone number</FieldLabel><Input id="phone" name="phone" defaultValue={phone ?? ""} type="tel" autoComplete="tel" maxLength={24} required /></Field>
-            {areas ? <Field><FieldLabel htmlFor="postal-codes">Service postal codes</FieldLabel><Input id="postal-codes" name="postalCodes" defaultValue={areas.join(", ")} placeholder="380001, 380002" required /></Field>
-              : <Field><FieldLabel htmlFor="default-postal-code">Default postal code</FieldLabel><Input id="default-postal-code" name="defaultPostalCode" defaultValue={defaultPostalCode ?? ""} autoComplete="postal-code" maxLength={12} /></Field>}
-          </div>
-          <div><Button disabled={busy}>Save profile</Button></div>
-        </FieldGroup>}
-      </ActionForm>
-    </CardContent>
-  </Card>;
 }
 
 function ReviewForm(target: { providerId: string; serviceId?: string } | { categoryId: string }) {

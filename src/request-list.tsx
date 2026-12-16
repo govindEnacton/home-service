@@ -78,7 +78,7 @@ function RequestActions({ request, provider, slots, now }: { request: Request; p
   const progress = request.status === "in_progress";
   const held = request.visit && !request.visit.confirmedAt && request.visit.holdUntil.getTime() > now;
   const confirmed = Boolean(request.visit?.confirmedAt);
-  const available = slots.filter((slot) => !slot.reserved && slot.startsAt.getTime() > now);
+  const available = slots.filter((slot) => slot.status === "available" && !slot.reserved && slot.startsAt.getTime() > now);
   const slotsByDay = new Map<string, Slot[]>();
   if (provider && (pending || (accepted && !confirmed && !held))) {
     for (const slot of available) {
@@ -104,7 +104,7 @@ function RequestActions({ request, provider, slots, now }: { request: Request; p
             </NativeSelect>
           </Field><Button disabled={busy}>{pending ? "Accept and propose" : "Propose another time"}</Button>
         </div>}
-      </ActionForm> : <Button variant="outline" asChild><Link to="/dashboard" search={{ view: "availability" }}>Add an availability slot</Link></Button>}
+      </ActionForm> : <Button variant="outline" asChild><Link to="/provider/$view" params={{ view: "availability" }}>Manage availability</Link></Button>}
       {pending && <ActionForm onAction={() => send("decline")}>{(busy) => <Button variant="outline" disabled={busy}>Decline request</Button>}</ActionForm>}
     </>}
     {!provider && accepted && held && <ActionForm onAction={(form) => send(formValue(form, "choice") === "different" ? "reschedule" : "confirm")}>

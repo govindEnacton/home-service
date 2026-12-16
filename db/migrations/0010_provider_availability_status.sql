@@ -1,0 +1,2 @@
+CREATE TYPE "public"."availability_status" AS ENUM('available', 'busy', 'unavailable');--> statement-breakpoint
+ALTER TABLE "provider_availability" ADD COLUMN "status" "availability_status" DEFAULT 'available' NOT NULL;

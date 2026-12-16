@@ -67,13 +67,14 @@ async function reserveSlot(transaction: Transaction, request: Request, slotStart
     eq(providerAvailability.providerId, request.providerId), eq(providerAvailability.startsAt, startsAt),
   )).for("update");
   const now = new Date();
-  if (!slot || slot.startsAt <= now) throw new Error("Choose an available future slot.");
+  if (!slot || slot.status !== "available" || slot.startsAt <= now) throw new Error("Choose an available future slot.");
   const reclaimed = await transaction.update(visit).set({ releasedAt: now }).where(and(
     eq(visit.providerId, slot.providerId), eq(visit.startsAt, startsAt), isNull(visit.releasedAt),
     isNull(visit.confirmedAt), lte(visit.holdUntil, now),
   )).returning({ requestId: visit.requestId });
   await notifyHoldExpired(transaction, reclaimed.map((hold) => hold.requestId));
-  const [reserved] = await transaction.insert(visit).values({ ...slot, requestId: request.id,
+  const [reserved] = await transaction.insert(visit).values({
+    providerId: slot.providerId, startsAt: slot.startsAt, endsAt: slot.endsAt, requestId: request.id,
     holdUntil: visitHoldDeadline(now, slot.startsAt),
   }).onConflictDoNothing().returning({ id: visit.id });
   if (!reserved) throw new Error("That slot is already reserved. Choose another time.");

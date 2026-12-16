@@ -7,25 +7,25 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { ActionForm } from "./action-form";
+import type { ProviderPage } from "./provider-pages";
 import { formatTime } from "./request-list";
 import { markInboxRead, type getWorkspace } from "./workspace.functions";
 
-export type DashboardView = "requests" | "profile" | "services" | "overview" | "availability";
-type Page = { label: string; view?: DashboardView; icon: LucideIcon };
+type Page = { label: string; view?: ProviderPage; icon: LucideIcon };
 type ShellProps = {
   workspace: Extract<Awaited<ReturnType<typeof getWorkspace>>, { role: "customer" | "provider" }>;
   pages: readonly Page[];
-  view?: DashboardView;
+  view?: ProviderPage;
   signOut: ReactNode;
   signOutError: boolean;
   children: ReactNode;
 };
 
-function Navigation({ view, name, role, pages }: { view?: DashboardView; name: string; role: "provider" | "customer"; pages: readonly Page[] }) {
+function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: string; role: "provider" | "customer"; pages: readonly Page[] }) {
   const { setOpenMobile } = useSidebar();
   return <Sidebar>
     <SidebarHeader className="px-3 pt-4 pb-3">
-      <Link to="/dashboard" search={{}} onClick={() => setOpenMobile(false)} className="flex min-h-10 items-center gap-2 rounded-md px-2 font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+      <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: "availability" } } : { to: "/dashboard", search: {} })} onClick={() => setOpenMobile(false)} className="flex min-h-10 items-center gap-2 rounded-md px-2 font-semibold focus-visible:ring-2 focus-visible:ring-ring">
         <House className="size-5" aria-hidden="true" /> Home Service
       </Link>
     </SidebarHeader>
@@ -35,7 +35,9 @@ function Navigation({ view, name, role, pages }: { view?: DashboardView; name: s
           <SidebarMenu>
             {pages.map(({ label, view: page, icon: Icon }) => <SidebarMenuItem key={label}>
               <SidebarMenuButton asChild isActive={view === page} className="min-h-10">
-                <Link to="/dashboard" search={(search) => ({ ...search, view: page })} aria-current={view === page ? "page" : undefined} onClick={() => setOpenMobile(false)}>
+                <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: page ?? "availability" } } :
+                  { to: "/dashboard", search: (search: { view?: ProviderPage }) => ({ ...search, view: page }) })}
+                  aria-current={view === page ? "page" : undefined} onClick={() => setOpenMobile(false)}>
                   <Icon aria-hidden="true" /><span>{label}</span>
                 </Link>
               </SidebarMenuButton>
@@ -67,7 +69,7 @@ export function DashboardShell({ workspace, pages, view, signOut, signOutError, 
           <span className="text-sm font-medium">{provider ? "Provider dashboard" : "Dashboard"}</span>
         </div>
         <div className="flex items-center gap-2">
-          <Notifications items={workspace.inbox} />
+          <Notifications items={workspace.inbox} provider={provider} />
           {signOut}
         </div>
       </header>
@@ -79,7 +81,7 @@ export function DashboardShell({ workspace, pages, view, signOut, signOutError, 
   </SidebarProvider>;
 }
 
-function Notifications({ items }: { items: ShellProps["workspace"]["inbox"] }) {
+function Notifications({ items, provider }: { items: ShellProps["workspace"]["inbox"]; provider: boolean }) {
   const unread = items.filter((item) => !item.readAt).length;
   return <Sheet>
     <SheetTrigger asChild>
@@ -98,7 +100,9 @@ function Notifications({ items }: { items: ShellProps["workspace"]["inbox"] }) {
         {items.length ? <ul className="divide-y">{items.map((item) => <li key={item.id} className="flex items-start gap-2 py-3">
           <div className="min-w-0 flex-1">
             {item.requestId ? <SheetClose asChild>
-              <Link to="/dashboard" search={(current) => ({ ...current, view: "requests" })} hash={`request-${item.requestId}`} className="block wrap-anywhere rounded-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+              <Link {...(provider ? { to: "/provider/$view", params: { view: "requests" } } :
+                { to: "/dashboard", search: (current: { view?: ProviderPage }) => ({ ...current, view: "requests" as const }) })}
+                hash={`request-${item.requestId}`} className="block wrap-anywhere rounded-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring">
                 {item.message}
               </Link>
             </SheetClose> : <p className="wrap-anywhere">{item.message}</p>}

@@ -9,7 +9,8 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
-import { DashboardShell, type DashboardView } from "./dashboard-shell";
+import { DashboardShell } from "./dashboard-shell";
+import type { ProviderPage } from "./provider-pages";
 import { ActionForm, formValue } from "./action-form";
 import { ProviderSetup, type ProviderWorkspace } from "./provider-setup";
 import { ProviderSchedule, NeedsResponse } from "./provider-schedule";
@@ -26,10 +27,15 @@ const pages = [
 const statusLabels = { pending: "Pending", approved: "Approved", rejected: "Rejected" } as const;
 
 export function ProviderDashboard({ workspace, view = "availability", signOut, signOutError, profileForm }: {
-  workspace: ProviderWorkspace; view?: DashboardView; signOut: ReactNode; signOutError: boolean; profileForm: ReactNode;
+  workspace: ProviderWorkspace; view?: ProviderPage; signOut: ReactNode; signOutError: boolean; profileForm: ReactNode;
 }) {
   const profile = workspace.profile;
   return <DashboardShell workspace={workspace} pages={pages} view={view} signOut={signOut} signOutError={signOutError}>
+
+    {view === "availability" && profile && profile.approval !== "approved" && <Alert><AlertDescription>
+      <StatusBadge status={statusLabels[profile.approval]} /><p>{profile.approval === "pending" ? "Your provider profile is awaiting review. Customers can find you once your profile and a service are approved." : `Your profile needs an update. ${profile.reason ?? ""}`}</p>
+      <Link to="/provider/$view" params={{ view: "profile" }} className="underline underline-offset-4">View profile</Link>
+    </AlertDescription></Alert>}
     {view !== "availability" && <h1 tabIndex={-1} className="text-3xl font-semibold tracking-tight sm:text-4xl">{pages.find((page) => page.view === view)?.label}</h1>}
     {!profile && <ProviderSetup key={workspace.viewer.id} workspace={workspace} />}
     {view === "availability" && <ProviderSchedule workspace={workspace} />}
@@ -43,13 +49,9 @@ export function ProviderDashboard({ workspace, view = "availability", signOut, s
       <Card><CardHeader><CardTitle>Service profile</CardTitle></CardHeader><CardContent className="space-y-3">
         <p>Profile review <StatusBadge status={statusLabels[profile.approval]} /></p>
         <p className="text-muted-foreground">{workspace.offerings.filter((item) => item.approval === "approved").length} approved services · {workspace.areas.length} service postal codes</p>
-        <Button asChild variant="outline"><Link to="/dashboard" search={{ view: "services" }}>Manage services</Link></Button>
+        <Button asChild variant="outline"><Link to="/provider/$view" params={{ view: "services" }}>Manage services</Link></Button>
       </CardContent></Card><NeedsResponse requests={workspace.requests} />
     </div>}
-    {view === "availability" && profile && profile.approval !== "approved" && <Alert><AlertDescription>
-      <StatusBadge status={statusLabels[profile.approval]} /><p>{profile.approval === "pending" ? "Your provider profile is awaiting review. Customers can find you once your profile and a service are approved." : `Your profile needs an update. ${profile.reason ?? ""}`}</p>
-      <Link to="/dashboard" search={{ view: "profile" }} className="underline underline-offset-4">View profile</Link>
-    </AlertDescription></Alert>}
   </DashboardShell>;
 }
 
