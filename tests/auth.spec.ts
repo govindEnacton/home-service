@@ -33,17 +33,17 @@ test("providers sign in through their own page", async ({ page, request }) => {
       await page.goto("/dashboard");
       await expect(page).toHaveURL(/\/login$/);
     } else {
-      await expect(page).toHaveURL(/\/provider\/availability$/);
+      await expect(page).toHaveURL(/\/provider\/overview$/);
       await expect(page.getByRole("heading", { name: "What’s your contact number?" })).toBeVisible();
     }
   }
 
   await page.goBack();
-  await expect(page).toHaveURL(/\/provider\/availability$/);
+  await expect(page).toHaveURL(/\/provider\/overview$/);
 
   for (const path of Object.values(authRoutes).flatMap((routes) => Object.values(routes))) {
     await page.goto(path);
-    await expect(page).toHaveURL(/\/provider\/availability$/);
+    await expect(page).toHaveURL(/\/provider\/overview$/);
   }
 
   await page.getByRole("dialog", { name: "Provider setup" }).getByRole("button", { name: "Close" }).click();

@@ -8,16 +8,16 @@ import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { authRoutes, loginRoleHeader } from "@/lib/auth-routes";
 import { AuthBrandPanel } from "./auth-brand-panel";
-import type { ProviderPage } from "./provider-pages";
+import type { BookingGroup, ProviderPage } from "./provider-pages";
 
-type AuthFormProps = { role: "provider"; signup?: boolean; next?: ProviderPage } | { role: "admin"; signup?: false; next?: never };
+type AuthFormProps = { role: "provider"; signup?: boolean; next?: ProviderPage; bookingStatus?: BookingGroup } | { role: "admin"; signup?: false; next?: never; bookingStatus?: never };
 
 const portal = {
   provider: { label: "Provider" },
   admin: { label: "Admin", description: "Review provider profiles and service offerings." },
 };
 
-export function AuthForm({ role, signup = false, next }: AuthFormProps) {
+export function AuthForm({ role, signup = false, next, bookingStatus }: AuthFormProps) {
   const navigate = useNavigate();
   const hash = useLocation({ select: location => location.hash });
   const [ready, setReady] = useState(false);
@@ -48,7 +48,7 @@ export function AuthForm({ role, signup = false, next }: AuthFormProps) {
                 : await authClient.signIn.email({ email, password }, { headers: { [loginRoleHeader]: role } });
               if (result.error) throw new Error(result.error.message || "Check your details and try again.");
               if (role === "provider") {
-                await navigate({ to: "/provider/$view", params: { view: next ?? "availability" }, hash: next === "requests" ? hash : undefined });
+                await navigate({ to: "/provider/$view", params: { view: next ?? "overview" }, search: next === "bookings" ? { status: bookingStatus } : {}, hash: next ? hash : undefined });
               } else {
                 await navigate({ to: "/dashboard" });
               }

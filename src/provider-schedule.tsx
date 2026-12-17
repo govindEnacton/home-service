@@ -10,6 +10,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { availabilityHour, availabilityHours, isAvailabilityHour } from "./provider-details";
+import { providerRequestLink } from "./provider-pages";
 import type { ProviderWorkspace } from "./provider-setup";
 import { formatTime, requestStatusLabels } from "./request-list";
 import { saveAvailability } from "./workspace.functions";
@@ -62,10 +63,10 @@ export function NeedsResponse({ requests }: { requests: ProviderWorkspace["reque
         <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">{request.serviceName}<MapPin className="size-3" aria-hidden="true" />{request.postalCode}</p>
         <div className="flex flex-wrap items-center justify-between gap-2">
           {request.deadline && <p className="flex items-center gap-1 text-xs text-muted-foreground"><Clock3 className="size-3" aria-hidden="true" />Reply by {formatTime(request.deadline)}</p>}
-          <Button asChild size="sm" variant="outline"><Link to="/provider/$view" params={{ view: "requests" }} hash={`request-${request.id}`} aria-label={`Review ${request.description}`}>Review <ArrowRight /></Link></Button>
+          <Button asChild size="sm" variant="outline"><Link to="/provider/$view" params={{ view: "incoming-requests" }} hash={`request-${request.id}`} aria-label={`Review ${request.description}`}>Review <ArrowRight /></Link></Button>
         </div>
       </li>)}</ul> : <p className="text-muted-foreground">You’re all caught up. New service requests will appear here.</p>}
-      {pending.length > 4 && <Button asChild variant="link" className="mt-2 px-0"><Link to="/provider/$view" params={{ view: "requests" }}>See all requests <ArrowRight /></Link></Button>}
+      {pending.length > 4 && <Button asChild variant="link" className="mt-2 px-0"><Link to="/provider/$view" params={{ view: "incoming-requests" }}>See all requests <ArrowRight /></Link></Button>}
     </CardContent>
   </Card>;
 }
@@ -268,7 +269,7 @@ function ScheduleSlot({ slot, request, past, overlap, selected, saving, onToggle
     </Button> : <div className={slotLayout}>
         <span className="text-sm font-semibold tabular-nums">{range}</span>
         <span className={status === "Past" ? "sr-only" : "text-xs font-medium"}>{status === "Past" ? "Elapsed" : status}</span>
-        {request && <Link to="/provider/$view" params={{ view: "requests" }} hash={`request-${request.id}`}
+        {request && <Link {...providerRequestLink(request)}
           className="line-clamp-2 text-xs wrap-anywhere underline underline-offset-2">{request.description}</Link>}
       </div>}
   </li>;

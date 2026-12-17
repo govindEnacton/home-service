@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { ActionForm } from "./action-form";
-import type { ProviderPage } from "./provider-pages";
+import { providerRequestLink, type ProviderPage } from "./provider-pages";
 import { formatTime } from "./request-list";
 import { markInboxRead, type getWorkspace } from "./workspace.functions";
 
@@ -27,7 +27,7 @@ function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: st
   const onServices = useLocation({ select: location => location.hash === "offerings" });
   return <Sidebar>
     <SidebarHeader className="px-3 pt-4 pb-3">
-      <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: "availability" } } : { to: "/dashboard", search: {} })} onClick={() => setOpenMobile(false)} className="flex min-h-10 items-center gap-2 rounded-md px-2 font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+      <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: "overview" } } : { to: "/dashboard", search: {} })} onClick={() => setOpenMobile(false)} className="flex min-h-10 items-center gap-2 rounded-md px-2 font-semibold focus-visible:ring-2 focus-visible:ring-ring">
         <House className="size-5" aria-hidden="true" /> Home Service
       </Link>
     </SidebarHeader>
@@ -39,7 +39,7 @@ function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: st
               const active = view === page && (page !== "profile" || Boolean(hash) === (hydrated && onServices));
               return <SidebarMenuItem key={label}>
                 <SidebarMenuButton asChild isActive={active} className="min-h-10">
-                  <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: page ?? "availability" } } :
+                  <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: page ?? "overview" } } :
                     { to: "/dashboard", search: (search: { view?: ProviderPage }) => ({ ...search, view: page }) })}
                     hash={hash} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
@@ -74,7 +74,7 @@ export function DashboardShell({ workspace, pages, view, signOut, signOutError, 
           <span className="text-sm font-medium">{provider ? "Provider dashboard" : "Dashboard"}</span>
         </div>
         <div className="flex items-center gap-2">
-          <Notifications items={workspace.inbox} provider={provider} />
+          <Notifications workspace={workspace} />
           {signOut}
         </div>
       </header>
@@ -86,7 +86,10 @@ export function DashboardShell({ workspace, pages, view, signOut, signOutError, 
   </SidebarProvider>;
 }
 
-function Notifications({ items, provider }: { items: ShellProps["workspace"]["inbox"]; provider: boolean }) {
+function Notifications({ workspace }: { workspace: ShellProps["workspace"] }) {
+  const items = workspace.inbox;
+  const provider = workspace.role === "provider";
+  const requests = new Map(workspace.requests.map(request => [request.id, request]));
   const unread = items.filter((item) => !item.readAt).length;
   return <Sheet>
     <SheetTrigger asChild>
@@ -102,19 +105,22 @@ function Notifications({ items, provider }: { items: ShellProps["workspace"]["in
       </SheetHeader>
       <div id="inbox" className="space-y-3 px-4 pb-4">
         {unread > 0 && <ActionForm onAction={() => markInboxRead()}>{(busy) => <Button variant="outline" disabled={busy}>Mark all as read</Button>}</ActionForm>}
-        {items.length ? <ul className="divide-y">{items.map((item) => <li key={item.id} className="flex items-start gap-2 py-3">
-          <div className="min-w-0 flex-1">
-            {item.requestId ? <SheetClose asChild>
-              <Link {...(provider ? { to: "/provider/$view", params: { view: "requests" } } :
-                { to: "/dashboard", search: (current: { view?: ProviderPage }) => ({ ...current, view: "requests" as const }) })}
-                hash={`request-${item.requestId}`} className="block wrap-anywhere rounded-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring">
-                {item.message}
-              </Link>
-            </SheetClose> : <p className="wrap-anywhere">{item.message}</p>}
-            <time dateTime={item.createdAt.toISOString()} className="mt-1 block text-xs text-muted-foreground">{formatTime(item.createdAt)}</time>
-          </div>
-          {!item.readAt && <Badge variant="secondary" className="shrink-0">Unread</Badge>}
-        </li>)}</ul> : <p className="text-muted-foreground">No notifications yet. Request updates will appear here.</p>}
+        {items.length ? <ul className="divide-y">{items.map((item) => {
+          const request = provider && item.requestId ? requests.get(item.requestId) : undefined;
+          return <li key={item.id} className="flex items-start gap-2 py-3">
+            <div className="min-w-0 flex-1">
+              {item.requestId ? <SheetClose asChild>
+                <Link {...(provider ? (request ? providerRequestLink(request) : { to: "/provider/$view", params: { view: "requests" } }) :
+                  { to: "/dashboard", search: (current: { view?: ProviderPage }) => ({ ...current, view: "requests" as const }) })}
+                  hash={`request-${item.requestId}`} className="block wrap-anywhere rounded-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                  {item.message}
+                </Link>
+              </SheetClose> : <p className="wrap-anywhere">{item.message}</p>}
+              <time dateTime={item.createdAt.toISOString()} className="mt-1 block text-xs text-muted-foreground">{formatTime(item.createdAt)}</time>
+            </div>
+            {!item.readAt && <Badge variant="secondary" className="shrink-0">Unread</Badge>}
+          </li>;
+        })}</ul> : <p className="text-muted-foreground">No notifications yet. Request updates will appear here.</p>}
       </div>
     </SheetContent>
   </Sheet>;

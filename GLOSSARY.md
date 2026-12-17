@@ -34,6 +34,9 @@ A **Customer**’s request for a **Service**, sent to one **Provider** who offer
 **Request Status**:
 The stage of a **Service Request**, from Pending through acceptance and work in progress to a final outcome such as Completed, Declined, Expired, Cancelled, or Ended Early.
 
+**Booking**:
+An accepted **Service Request** in the provider’s workspace. Active bookings cover accepted requests and work in progress. Completed and cancelled bookings preserve their recorded outcome.
+
 **Availability Slot**:
 A time window a **Provider** offers for one appointment.
 

@@ -4,20 +4,20 @@ import { redirect } from "@tanstack/react-router";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
+import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { emailCustomerAuth } from "@/lib/customer-auth.server";
 import { coverage, formatProviderAddress, isAvailabilityHour, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
-import { providerPages, type ProviderPage } from "./provider-pages";
+import { bookingGroups, providerPages, type BookingGroup, type ProviderPage } from "./provider-pages";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.uuid();
 
-async function requireUser(role?: "customer" | "provider" | "admin", destination?: { page: ProviderPage; hash?: string }) {
+async function requireUser(role?: "customer" | "provider" | "admin", destination?: { page: ProviderPage; hash?: string; status?: BookingGroup }) {
   const session = await auth.api.getSession({ headers: getRequestHeaders() });
   if (!session && destination) {
-    throw redirect({ to: "/provider/login", search: { next: destination.page }, hash: destination.hash, replace: true });
+    throw redirect({ to: "/provider/login", search: { next: destination.page, status: destination.status }, hash: destination.hash, replace: true });
   }
   if (!session) throw redirect({ to: role === "provider" ? "/provider/login" : "/login" });
   if (role && session.user.role !== role) throw new Response("Forbidden", { status: 403 });
@@ -55,7 +55,7 @@ function requestsFor(accountId: string, isProvider: boolean) {
   return db.select({
     id: serviceRequest.id, serviceId: serviceRequest.serviceId, description: serviceRequest.description,
     status: serviceRequest.status, postalCode: serviceRequest.postalCode, serviceName: service.name,
-    deadline: serviceRequest.responseDeadline, reason: serviceRequest.closeReason,
+    respondedAt: serviceRequest.respondedAt, deadline: serviceRequest.responseDeadline, reason: serviceRequest.closeReason,
     otherName: isProvider ? sql<string | null>`case when ${contactVisible} then ${user.name} end` : user.name,
     otherPhone: sql<string | null>`case when ${contactVisible} then ${user.phone} end`,
     address: isProvider ? sql<string | null>`case when ${contactVisible} then ${serviceRequest.address} end` : serviceRequest.address,
@@ -68,9 +68,9 @@ function requestsFor(accountId: string, isProvider: boolean) {
 }
 
 export const getWorkspace = createServerFn({ method: "GET" })
-  .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional(), providerPage: z.enum(providerPages).optional(), hash: z.string().optional() }))
+  .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional(), providerPage: z.enum(providerPages).optional(), hash: z.string().optional(), status: z.enum(bookingGroups).optional() }))
   .handler(async ({ data }) => {
-    const account = await requireUser(undefined, data.providerPage ? { page: data.providerPage, hash: data.hash } : undefined);
+    const account = await requireUser(undefined, data.providerPage ? { page: data.providerPage, hash: data.hash, status: data.status } : undefined);
     if (data.providerPage && account.role !== "provider") throw redirect({ to: "/dashboard", replace: true });
     const viewer = { name: account.name, phone: account.phone };
     const inbox = await db.select({ id: notification.id, message: notification.message, requestId: notification.requestId,
@@ -96,7 +96,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
 
     const catalog = await db.select().from(service).orderBy(asc(service.name));
     if (account.role === "provider") {
-      const [profiles, areas, offerings, requests, slots, suggestions] = await Promise.all([
+      const [profiles, areas, offerings, requests, slots, suggestions, feedback] = await Promise.all([
         db.select({ address: serviceProvider.address, approval: serviceProvider.approval, reason: serviceProvider.rejectionReason })
           .from(serviceProvider).where(eq(serviceProvider.userId, account.id)),
         db.select({ postalCode: providerServiceArea.postalCode }).from(providerServiceArea)
@@ -113,9 +113,16 @@ export const getWorkspace = createServerFn({ method: "GET" })
           .orderBy(asc(providerAvailability.startsAt)),
         db.select({ id: categorySuggestion.id, name: categorySuggestion.name, approval: categorySuggestion.approval, reason: categorySuggestion.rejectionReason })
           .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
+        data.providerPage === "feedback" ? db.select({
+          requestId: serviceFeedback.requestId, serviceName: service.name, customerName: user.name, rating: serviceFeedback.rating,
+          comment: serviceFeedback.comment, createdAt: serviceFeedback.createdAt,
+        }).from(serviceFeedback).innerJoin(serviceRequest, eq(serviceFeedback.requestId, serviceRequest.id))
+          .innerJoin(service, eq(serviceRequest.serviceId, service.id))
+          .innerJoin(user, eq(serviceFeedback.customerId, user.id))
+          .where(eq(serviceRequest.providerId, account.id)).orderBy(desc(serviceFeedback.createdAt)) : [],
       ]);
       const [draft] = profiles.length ? [] : await db.select().from(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
-      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, catalog, inbox };
+      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, feedback, catalog, inbox };
     }
 
     const [profiles, requests, matches] = await Promise.all([

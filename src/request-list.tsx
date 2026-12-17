@@ -30,8 +30,8 @@ function timeRemaining(deadline: Date, now: number) {
   return minutes === 0 ? "deadline reached" : `${hours > 0 ? `${hours}h ` : ""}${minutes % 60}m left`;
 }
 
-export function RequestList({ provider = false, requests, slots = [], onRetry, showHeading = true }: {
-  provider?: boolean; requests: Request[]; slots?: Slot[]; onRetry?: (request: Request) => void; showHeading?: boolean;
+export function RequestList({ provider = false, requests, slots = [], onRetry, onAccepted, emptyMessage, showHeading = true }: {
+  provider?: boolean; requests: Request[]; slots?: Slot[]; onRetry?: (request: Request) => void; onAccepted?: (request: Request) => Promise<void>; emptyMessage?: string; showHeading?: boolean;
 }) {
   const [now, setNow] = useState(0);
   useEffect(() => {
@@ -61,15 +61,15 @@ export function RequestList({ provider = false, requests, slots = [], onRetry, s
         {provider && request.address && <p><strong>Job address</strong> · {request.address}</p>}
         {request.otherPhone && <p><strong>{provider ? "Customer phone" : "Provider phone"}</strong> · {request.otherPhone}</p>}
         {request.reason && <p><strong>Reason</strong> · {request.reason}</p>}
-        <RequestActions provider={provider} request={request} slots={slots} now={now} />
+        <RequestActions provider={provider} request={request} slots={slots} now={now} onAccepted={onAccepted} />
         {onRetry && request.postalCode && ["expired", "declined", "cancelled", "ended_early"].includes(request.status) &&
           <Button variant="outline" onClick={() => onRetry(request)}>{request.status === "expired" || request.status === "declined" ? "Choose another provider" : "New request"}</Button>}
-      </li>)}</ul> : <p className="text-muted-foreground">{provider ? "New requests will appear here once customers find your approved offerings." : "Requests you send to a provider will appear here."}</p>}
+      </li>)}</ul> : <p className="text-muted-foreground">{emptyMessage ?? (provider ? "New requests will appear here once customers find your approved offerings." : "Requests you send to a provider will appear here.")}</p>}
     </CardContent></Card>
   </section>;
 }
 
-function RequestActions({ request, provider, slots, now }: { request: Request; provider: boolean; slots: Slot[]; now: number }) {
+function RequestActions({ request, provider, slots, now, onAccepted }: { request: Request; provider: boolean; slots: Slot[]; now: number; onAccepted?: (request: Request) => Promise<void> }) {
   const id = useId();
   const [close, setClose] = useState(false);
   const [start, setStart] = useState<{ code: string; expiresAt: string }>();
@@ -91,7 +91,10 @@ function RequestActions({ request, provider, slots, now }: { request: Request; p
   const send = (action: RequestAction, extra?: { slotStart?: string; reason?: string; code?: string }) => actOnRequest({ data: { requestId: request.id, action, ...extra } });
   return <>
     {provider && (pending || (accepted && !confirmed && !held)) && <>
-      {available.length > 0 ? <ActionForm onAction={(form) => send("propose", { slotStart: formValue(form, "slot") })}>
+      {available.length > 0 ? <ActionForm onAction={async form => {
+        await send("propose", { slotStart: formValue(form, "slot") });
+        if (pending) await onAccepted?.(request);
+      }}>
         {(busy) => <div className="flex flex-wrap items-end gap-2">
           <Field className="w-auto max-w-full"><FieldLabel htmlFor={`${id}-slot`}>Visit slot</FieldLabel>
             <NativeSelect id={`${id}-slot`} name="slot" defaultValue="" required><NativeSelectOption value="" disabled>Choose an available slot</NativeSelectOption>

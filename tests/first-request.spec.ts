@@ -30,7 +30,7 @@ async function signUpProvider(page: Page, name: string, email: string) {
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/provider\/availability$/);
+  await expect(page).toHaveURL(/\/provider\/overview$/);
 }
 
 async function fillBusinessAddress(page: Page, street: string) {
@@ -132,8 +132,9 @@ async function onboardProvider(page: Page, address: string, service: string, fir
   await next.click();
   await expect(page.getByRole("heading", { name: "Review your details" })).toBeVisible();
   await page.getByRole("button", { name: "Submit for review" }).click();
-  await expect(page.getByRole("heading", { name: "Availability", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeFocused();
   if (firstSlot) {
+    await page.getByRole("link", { name: "Availability", exact: true }).click();
     await selectScheduleDay(page, 1);
     await scheduleSlot(page, 1, "14:00", "15:00").click();
     await saveSchedule(page);
@@ -166,8 +167,9 @@ async function signInAdmin(page: Page, request: APIRequestContext) {
   const headers = deviceHeaders();
   await page.setExtraHTTPHeaders(headers);
   await request.post("/api/auth/sign-up/email", { headers, data: { name: "Test Admin", email, password, role: "provider" }, timeout: 20_000 });
-  execFileSync("bun", ["run", "db:admin", email], {
+  execFileSync("bun", ["scripts/provision-admin.ts", email], {
     env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL },
+    timeout: 15_000,
   });
   await page.goto("/admin/login");
   await page.getByLabel("Email", { exact: true }).fill(email);
@@ -304,7 +306,7 @@ test("a customer and provider book, start, and complete a visit with live update
   await provider.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Close", exact: true }).click();
 
   await provider.getByRole("link", { name: `Review ${description}` }).click();
-  await expect(provider).toHaveURL(/\/provider\/requests#request-/);
+  await expect(provider).toHaveURL(/\/provider\/incoming-requests#request-/);
   const incoming = provider.locator("#requests li").filter({ hasText: description });
   await expect(incoming.getByText("Pending", { exact: true })).toBeVisible();
   await expect(incoming.getByText(postalCode, { exact: true })).toBeVisible();
@@ -314,6 +316,7 @@ test("a customer and provider book, start, and complete a visit with live update
   await expect(incoming.getByLabel("Visit slot").locator("optgroup option")).toHaveCount(2);
   await incoming.getByLabel("Visit slot").selectOption({ index: 1 });
   await incoming.getByRole("button", { name: "Accept and propose" }).click();
+  await expect(provider).toHaveURL(/\/provider\/bookings\?status=active/);
   await expect(outgoing.getByText("Proposed visit", { exact: true })).toBeVisible();
   await expect(incoming.getByText(privateAddress, { exact: false })).toBeVisible();
   await expect(outgoing.getByText("Provider phone", { exact: true })).toBeVisible();
@@ -345,6 +348,21 @@ test("a customer and provider book, start, and complete a visit with live update
   await expect(outgoing.getByText("In Progress", { exact: true })).toBeVisible();
   await incoming.getByRole("button", { name: "Mark complete" }).click();
   await expect(outgoing.getByText("Completed", { exact: true })).toBeVisible();
+  const bookingStatus = provider.getByRole("navigation", { name: "Booking status" });
+  await bookingStatus.getByRole("link", { name: "Completed", exact: true }).click();
+  await expect(incoming.getByText("Completed", { exact: true })).toBeVisible();
+  await bookingStatus.getByRole("link", { name: "Cancelled", exact: true }).click();
+  await expect(provider.getByText("Cancelled bookings and visits that ended early will appear here.")).toBeVisible();
+  await provider.getByRole("link", { name: "Feedback", exact: true }).click();
+  await expect(provider.getByText("No feedback yet.", { exact: false })).toBeVisible();
+  const feedbackDB = postgres(process.env.TEST_DATABASE_URL!);
+  try {
+    await feedbackDB`insert into service_feedback (request_id, customer_id, rating, comment)
+      select id, customer_id, 5, 'Arrived on time and fixed the leak.' from service_request where description = ${description}`;
+  } finally { await feedbackDB.end(); }
+  await provider.reload();
+  await expect(provider.getByText("5 / 5", { exact: true })).toBeVisible();
+  await expect(provider.getByText("Arrived on time and fixed the leak.", { exact: true })).toBeVisible();
   await customer.getByRole("button", { name: /Notifications, .* unread/ }).click();
   await expect(customer.locator("#inbox").getByText("Your visit was marked completed.")).toBeVisible();
   await customer.getByRole("link", { name: "Your visit was marked completed." }).click();
@@ -357,14 +375,14 @@ test("a customer and provider book, start, and complete a visit with live update
   await customer.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Close", exact: true }).click();
 
   const categoryName = `Appliance repair ${suffix}`;
-  await provider.getByRole("link", { name: "My services" }).click();
+  await provider.goto("/provider/profile#offerings");
   await provider.getByLabel("New category name").fill(categoryName);
   await provider.getByRole("button", { name: "Request new service" }).click();
   const suggestion = admin.locator("#categories li").filter({ hasText: categoryName });
   await suggestion.getByRole("button", { name: "Approve category" }).click();
   await expect(provider.locator("#categories").getByText("Approved", { exact: true })).toBeVisible();
 
-  await provider.getByRole("link", { name: "Requests", exact: true }).click();
+  await provider.goto("/provider/requests");
   const sendAnother = async (details: string, address?: string, saveAsDefault = false) => {
     await customer.getByRole("button", { name: "Toggle navigation" }).click();
     await customer.getByRole("link", { name: "Overview", exact: true }).click();
@@ -446,6 +464,10 @@ test("a customer and provider book, start, and complete a visit with live update
     await acceptedByCustomer.getByRole("button", { name: "Confirm cancellation" }).click();
     await expect(accepted.getByText("Cancelled", { exact: true })).toBeVisible();
     await expect(accepted.getByText("I need a different day.")).toBeVisible();
+    await provider.goto("/provider/bookings?status=cancelled");
+    await expect(accepted.getByText("Cancelled", { exact: true })).toBeVisible();
+    await expect(accepted.getByText("I need a different day.")).toBeVisible();
+    await provider.goto("/provider/requests");
 
     const pending = competing.filter({ has: provider.getByText("Pending", { exact: true }) });
     await pending.getByRole("button", { name: "Decline request" }).click();
@@ -471,7 +493,7 @@ test("a customer and provider book, start, and complete a visit with live update
     await expect(provider.locator("#availability").getByText("Ended Early", { exact: true })).toBeVisible();
     await selectScheduleDay(provider, 2);
     await expect(provider.locator("#availability").getByText("Completed", { exact: true })).toBeVisible();
-    await provider.getByRole("link", { name: "Requests", exact: true }).click();
+    await provider.goto("/provider/requests");
 
     const pendingDetails = `Cancelled before response ${suffix}`;
     const pendingProvider = await sendAnother(pendingDetails, "12 New Default Road", true);
@@ -627,7 +649,7 @@ test("a provider can submit multiple services and a category suggestion from a p
   await expect(page.getByText("9876505678")).toBeVisible();
   await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   await page.getByRole("button", { name: "Submit for review" }).click();
-  await expect(page.getByRole("heading", { name: "Availability" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeFocused();
   const liveUpdates = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/updates");
   await page.reload();
   await liveUpdates;

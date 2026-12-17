@@ -26,7 +26,7 @@ export const Route = createFileRoute("/dashboard")({
   loader: async ({ deps: { serviceId, postalCode, view }, location }) => {
     const workspace = await getWorkspace({ data: { serviceId, postalCode } });
     if (workspace.role === "provider") {
-      throw redirect({ to: "/provider/$view", params: { view: view ?? "availability" }, hash: location.hash, replace: true });
+      throw redirect({ to: "/provider/$view", params: { view: view ?? "overview" }, hash: location.hash, replace: true });
     }
     return workspace;
   },

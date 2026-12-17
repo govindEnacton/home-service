@@ -7,7 +7,7 @@ import { emailCustomerAuth, googleCustomerAuth } from "@/lib/customer-auth.serve
 async function requireGuest() {
   const session = await auth.api.getSession({ headers: getRequestHeaders() });
   if (session?.user.role === "provider") {
-    throw redirect({ to: "/provider/$view", params: { view: "availability" }, replace: true });
+    throw redirect({ to: "/provider/$view", params: { view: "overview" }, replace: true });
   }
   if (session) throw redirect({ to: "/dashboard", replace: true });
 }

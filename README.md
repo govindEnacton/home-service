@@ -9,7 +9,7 @@ TanStack Start app for customers requesting home services, providers managing of
 3. Run `bun run db:migrate`, then `bun run dev`.
 4. Register a fresh account for the admin through `/provider/signup`. Before creating a customer or provider profile, run `bun run db:admin admin@example.com` with that account's email. This creates its admin profile. Then sign in at `/admin/login`.
 
-Providers sign in at `/provider/login` and register at `/provider/signup`. They land on `/provider/availability` unless sign-in was opened from a specific provider page. Select hourly slots from 8 AM to 8 PM IST, then choose **Save availability** to apply the selection to that date.
+Providers sign in at `/provider/login` and register at `/provider/signup`. They land on `/provider/overview` unless sign-in was opened from a specific provider page. In Availability, select hourly slots from 8 AM to 8 PM IST, then choose **Save availability** to apply the selection to that date.
 
 ### Customer sign-in
 
