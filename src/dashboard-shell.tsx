@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useHydrated, useLocation } from "@tanstack/react-router";
 import { Bell, House, type LucideIcon } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import type { ProviderPage } from "./provider-pages";
 import { formatTime } from "./request-list";
 import { markInboxRead, type getWorkspace } from "./workspace.functions";
 
-type Page = { label: string; view?: ProviderPage; icon: LucideIcon };
+type Page = { label: string; view?: ProviderPage; hash?: string; icon: LucideIcon };
 type ShellProps = {
   workspace: Extract<Awaited<ReturnType<typeof getWorkspace>>, { role: "customer" | "provider" }>;
   pages: readonly Page[];
@@ -23,6 +23,8 @@ type ShellProps = {
 
 function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: string; role: "provider" | "customer"; pages: readonly Page[] }) {
   const { setOpenMobile } = useSidebar();
+  const hydrated = useHydrated();
+  const onServices = useLocation({ select: location => location.hash === "offerings" });
   return <Sidebar>
     <SidebarHeader className="px-3 pt-4 pb-3">
       <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: "availability" } } : { to: "/dashboard", search: {} })} onClick={() => setOpenMobile(false)} className="flex min-h-10 items-center gap-2 rounded-md px-2 font-semibold focus-visible:ring-2 focus-visible:ring-ring">
@@ -33,15 +35,18 @@ function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: st
       <SidebarGroup>
         <nav aria-label={role === "provider" ? "Provider navigation" : "Customer navigation"}>
           <SidebarMenu>
-            {pages.map(({ label, view: page, icon: Icon }) => <SidebarMenuItem key={label}>
-              <SidebarMenuButton asChild isActive={view === page} className="min-h-10">
-                <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: page ?? "availability" } } :
-                  { to: "/dashboard", search: (search: { view?: ProviderPage }) => ({ ...search, view: page }) })}
-                  aria-current={view === page ? "page" : undefined} onClick={() => setOpenMobile(false)}>
-                  <Icon aria-hidden="true" /><span>{label}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>)}
+            {pages.map(({ label, view: page, hash, icon: Icon }) => {
+              const active = view === page && (page !== "profile" || Boolean(hash) === (hydrated && onServices));
+              return <SidebarMenuItem key={label}>
+                <SidebarMenuButton asChild isActive={active} className="min-h-10">
+                  <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: page ?? "availability" } } :
+                    { to: "/dashboard", search: (search: { view?: ProviderPage }) => ({ ...search, view: page }) })}
+                    hash={hash} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
+                    <Icon aria-hidden="true" /><span>{label}</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>;
+            })}
           </SidebarMenu>
         </nav>
       </SidebarGroup>

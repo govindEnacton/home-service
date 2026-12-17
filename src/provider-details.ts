@@ -31,6 +31,10 @@ export function splitPostalCodes(value: string) {
   return [...new Set(value.split(",").map((code) => code.trim().toUpperCase()).filter(Boolean))];
 }
 
+export function mergePostalCodes(codes: string[], input: string) {
+  return coverage.shape.postalCodes.safeParse([...new Set([...codes, ...splitPostalCodes(input)])]);
+}
+
 export const availabilityHours = { start: 8, end: 20 };
 const hourInMilliseconds = 3_600_000;
 

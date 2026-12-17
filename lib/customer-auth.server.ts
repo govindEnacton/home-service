@@ -20,6 +20,20 @@ const transport = smtpUser && smtpKey && from ? nodemailer.createTransport({
 export const emailCustomerAuth = Boolean(transport);
 export const googleCustomerAuth = clientId && clientSecret ? { clientId, clientSecret } : undefined;
 
+export async function sendProviderEmailVerification(email: string, url: string) {
+  if (!transport) throw new Error("Email delivery is temporarily unavailable.");
+  try {
+    await transport.sendMail({
+      from,
+      to: email,
+      subject: "Confirm your new Home Service email",
+      text: `Open this link within 30 minutes to confirm your new Home Service sign-in email:\n\n${url}\n\nIf you didn’t request this change, you can ignore this email.`,
+    });
+  } catch {
+    throw new Error("Could not send the verification link. Try again.");
+  }
+}
+
 export async function sendCustomerCode(email: string, code: string) {
   if (!transport) throw new Error("Brevo SMTP is not configured.");
 

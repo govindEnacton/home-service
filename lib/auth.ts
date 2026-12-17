@@ -2,11 +2,11 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { user, userRole } from "@/db/auth-schema";
+import { session, user, userRole } from "@/db/auth-schema";
 import { authRoutes, loginRoleHeader } from "./auth-routes";
-import { emailCustomerAuth, googleCustomerAuth, sendCustomerCode } from "./customer-auth.server";
+import { emailCustomerAuth, googleCustomerAuth, sendCustomerCode, sendProviderEmailVerification } from "./customer-auth.server";
 
 const signupPath = "/sign-up/email";
 const passwordPath = "/sign-in/email";
@@ -37,6 +37,12 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  // Email changes are initiated through the provider's password-confirmed server function.
+  disabledPaths: ["/change-email", "/send-verification-email"],
+  emailVerification: emailCustomerAuth ? {
+    expiresIn: 30 * 60,
+    sendVerificationEmail: ({ user, url }) => sendProviderEmailVerification(user.email, url),
+  } : undefined,
   socialProviders: googleCustomerAuth ? { google: googleCustomerAuth } : {},
   plugins: emailCustomerAuth ? [emailCodes] : [],
   hooks: {
@@ -61,6 +67,7 @@ export const auth = betterAuth({
     customRules: { [sendCodePath]: { window: 60, max: 5 } },
   },
   user: {
+    changeEmail: { enabled: emailCustomerAuth },
     async validateUserInfo({ user, source }) {
       if (source.oauth?.providerId !== "google") return;
       if (user.emailVerified !== true) return { error: "google_email_unverified" };
@@ -115,10 +122,18 @@ export const auth = betterAuth({
         },
       },
       update: {
-        before: async (user) => {
+        before: async (user, context) => {
           if ("role" in user) {
             throw new APIError("FORBIDDEN", { message: "Account type cannot be changed." });
           }
+          if (context?.path === "/verify-email" && typeof user.email === "string") {
+            return { data: { ...user, emailVerified: true } };
+          }
+        },
+        after: async (updated, context) => {
+          if (context?.path !== "/verify-email" || updated.role !== "provider") return;
+          const current = context.context.session?.session.id;
+          await db.delete(session).where(and(eq(session.userId, updated.id), current ? ne(session.id, current) : undefined));
         },
       },
     },

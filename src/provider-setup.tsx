@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { z } from "zod";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { AddressPicker } from "./address-map";
-import { coverage, formatProviderAddress, setupAnswer, splitPostalCodes } from "./provider-details";
+import { formatProviderAddress, mergePostalCodes, setupAnswer, splitPostalCodes } from "./provider-details";
+import { ProviderPinCodes } from "./provider-pin-codes";
 import { completeProviderSetup, saveSetupAnswer, type getWorkspace } from "./workspace.functions";
 
 export type ProviderWorkspace = Extract<Awaited<ReturnType<typeof getWorkspace>>, { role: "provider" }>;
@@ -39,7 +39,6 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
     codes: draft?.postalCodes ?? [],
   });
   const [pinInput, setPinInput] = useState("");
-  const pinField = useRef<HTMLInputElement>(null);
   const [revision, setRevision] = useState(draft?.revision ?? 0);
   const [step, setStep] = useState(() => {
     const missing = [draft?.phone, draft?.serviceIds, draft?.address, draft?.postalCodes].findIndex(value => value == null);
@@ -77,23 +76,6 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
   }, [legacyKey]);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [step]);
 
-  function mergedCodes(value: string) {
-    return coverage.shape.postalCodes.parse([...new Set([...answers.codes, ...splitPostalCodes(value)])]);
-  }
-
-  function addCodes(value: string, remaining = "") {
-    try {
-      const codes = mergedCodes(value);
-      setAnswers({ ...answers, codes });
-      setPinInput(remaining);
-      setError("");
-      pinField.current?.focus();
-    } catch (cause) {
-      setPinInput([value, remaining].filter(Boolean).join(", "));
-      setError(cause instanceof z.ZodError ? cause.issues[0].message : "Check the PIN codes and try again.");
-    }
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -107,7 +89,12 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
         document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
         return;
       }
-      const codes = step === 3 ? mergedCodes(pinInput) : answers.codes;
+      let codes = answers.codes;
+      if (step === 3) {
+        const result = mergePostalCodes(codes, pinInput);
+        if (!result.success) throw result.error;
+        codes = result.data;
+      }
       const options = [
         { field: "phone", phone: answers.phone },
         { field: "services", offerings: { serviceIds: answers.services, suggestion: answers.suggestion } },
@@ -164,7 +151,7 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
                   {selected && <Check aria-hidden="true" />}{name}</Button>;
               })}</div>
               <Field><FieldLabel htmlFor="setup-suggestion">Missing a service?</FieldLabel><Input id="setup-suggestion" placeholder="Suggest a category (optional)" maxLength={80} value={answers.suggestion} onChange={e => setAnswers({ ...answers, suggestion: e.target.value })} />
-                <p className="text-xs text-muted-foreground">If approved, this category is added to My services for offering review.</p></Field>
+                <p className="text-xs text-muted-foreground">If approved, this service is added to My services automatically.</p></Field>
             </>}
             {step === 2 && <div className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2"><AddressPicker disabled={!ready || busy} onSelect={address => {
@@ -183,35 +170,9 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
                   onChange={e => setAnswers({ ...answers, [key]: e.target.value })} />
               </Field>)}
             </div>}
-            {step === 3 && <Field>
-              <FieldLabel htmlFor="setup-codes">Service PIN codes</FieldLabel>
-              <div className="flex gap-2">
-                <Input id="setup-codes" ref={pinField} enterKeyHint="done" placeholder="380001" aria-describedby="codes-hint" value={pinInput}
-                  onChange={e => {
-                    const value = e.target.value;
-                    const comma = value.lastIndexOf(",");
-                    if (comma >= 0 && value.slice(0, comma).trim()) addCodes(value.slice(0, comma), value.slice(comma + 1).trimStart());
-                    else { setPinInput(value); setError(""); }
-                  }}
-                  onKeyDown={e => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      if (pinInput.trim()) addCodes(pinInput);
-                    }
-                  }} />
-                <Button type="button" variant="outline" disabled={!pinInput.trim()} onClick={() => addCodes(pinInput)}>Add</Button>
-              </div>
-              <p id="codes-hint" className="text-xs text-muted-foreground">Press Enter or type a comma to add a PIN code. Select a code to remove it.</p>
-              {answers.codes.length > 0 && <ul aria-label="Selected PIN codes" className="flex flex-wrap gap-2">
-                {answers.codes.map(code => <li key={code}><Badge asChild variant="secondary" className="h-8 cursor-pointer gap-2 px-3 hover:bg-accent">
-                  <button type="button" aria-label={`Remove PIN code ${code}`} onClick={() => {
-                    setAnswers({ ...answers, codes: answers.codes.filter(item => item !== code) });
-                    setError("");
-                    pinField.current?.focus();
-                  }}>{code}<X aria-hidden="true" /></button>
-                </Badge></li>)}
-              </ul>}
-            </Field>}
+            {step === 3 && <ProviderPinCodes codes={answers.codes} input={pinInput}
+              onInputChange={value => { setPinInput(value); setError(""); }}
+              onCodesChange={codes => { setAnswers(current => ({ ...current, codes })); setError(""); }} />}
             {step === review && <dl className="divide-y">{reviewRows.map(([name, value], i) => <div key={name} className="flex items-center justify-between gap-4 py-3 first:pt-0">
               <div className="min-w-0"><dt className="text-xs text-muted-foreground">{name}</dt><dd className="mt-1 wrap-anywhere font-medium">{value}</dd></div>
               <Button type="button" variant="ghost" size="sm" aria-label={`Edit ${name.toLowerCase()}`} onClick={() => {setError(""); setEditing(true); setStep(i);}}>Edit</Button>

@@ -1,11 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { redirect } from "@tanstack/react-router";
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
 import { auth } from "@/lib/auth";
+import { emailCustomerAuth } from "@/lib/customer-auth.server";
 import { coverage, formatProviderAddress, isAvailabilityHour, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
 import { providerPages, type ProviderPage } from "./provider-pages";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
@@ -100,9 +101,9 @@ export const getWorkspace = createServerFn({ method: "GET" })
           .from(serviceProvider).where(eq(serviceProvider.userId, account.id)),
         db.select({ postalCode: providerServiceArea.postalCode }).from(providerServiceArea)
           .where(eq(providerServiceArea.providerId, account.id)).orderBy(asc(providerServiceArea.postalCode)),
-        db.select({ id: service.id, name: service.name, approval: providerService.approval, reason: providerService.rejectionReason })
+        db.select({ id: service.id, name: service.name, active: providerService.active, approval: providerService.approval, reason: providerService.rejectionReason })
           .from(providerService).innerJoin(service, eq(service.id, providerService.serviceId))
-          .where(and(eq(providerService.providerId, account.id), eq(providerService.active, true))).orderBy(asc(service.name)),
+          .where(eq(providerService.providerId, account.id)).orderBy(asc(service.name)),
         requestsFor(account.id, true),
         db.select({ startsAt: providerAvailability.startsAt, endsAt: providerAvailability.endsAt, status: providerAvailability.status, reserved: sql<boolean>`exists (
           select 1 from visit v where v.provider_id = ${providerAvailability}.${sql.identifier("provider_id")}
@@ -114,7 +115,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
           .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
       ]);
       const [draft] = profiles.length ? [] : await db.select().from(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
-      return { role: "provider" as const, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, catalog, inbox };
+      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, catalog, inbox };
     }
 
     const [profiles, requests, matches] = await Promise.all([
@@ -128,15 +129,18 @@ export const getWorkspace = createServerFn({ method: "GET" })
   });
 
 export const saveProfile = createServerFn({ method: "POST" })
-  .validator(z.object({ address: text(400), phone: phoneNumber, name: text(100).optional(), postalCode: postalCode.nullable().optional(),
+  .validator(z.object({ address: text(400), phone: phoneNumber.optional(), name: text(100).optional(), postalCode: postalCode.nullable().optional(),
     postalCodes: z.array(postalCode).max(25).default([]) }))
   .handler(async ({ data }) => {
     const account = await requireUser();
     if (account.role === "admin") throw new Response("Forbidden", { status: 403 });
+    if (account.role === "customer" && !data.phone) throw new Error("Enter a phone number.");
     if (account.role === "provider" && data.postalCodes.length === 0) throw new Error("Enter at least one postal code you serve.");
     await db.transaction(async (transaction) => {
-      await transaction.update(user).set({ phone: data.phone, name: account.role === "customer" ? data.name : undefined })
-        .where(eq(user.id, account.id));
+      if (data.phone !== undefined || (account.role === "customer" && data.name !== undefined)) {
+        await transaction.update(user).set({ phone: data.phone, name: account.role === "customer" ? data.name : undefined })
+          .where(eq(user.id, account.id));
+      }
       if (account.role === "customer") {
         const location = { address: data.address, postalCode: data.postalCode };
         await transaction.insert(customerProfile).values({ userId: account.id, ...location })
@@ -155,6 +159,23 @@ export const saveProfile = createServerFn({ method: "POST" })
       await transaction.insert(providerServiceArea).values([...new Set(data.postalCodes)].map((code) => ({ providerId: account.id, postalCode: code })));
       if (previous.approval === "rejected") await notifyAdmin(transaction, "A provider profile is ready for review.");
     });
+  });
+
+export const changeProviderPhone = createServerFn({ method: "POST" })
+  .validator(z.object({ phone: phoneNumber }))
+  .handler(async ({ data }) => {
+    const provider = await requireUser("provider");
+    await db.update(user).set({ phone: data.phone }).where(eq(user.id, provider.id));
+  });
+
+export const requestProviderEmailChange = createServerFn({ method: "POST" })
+  .validator(z.object({ email: z.string().trim().toLowerCase().pipe(z.email()), password: z.string().min(1) }))
+  .handler(async ({ data }) => {
+    await requireUser("provider");
+    if (!emailCustomerAuth) throw new Error("Email delivery is temporarily unavailable.");
+    const headers = getRequestHeaders();
+    await auth.api.verifyPassword({ headers, body: { password: data.password } });
+    await auth.api.changeEmail({ headers, body: { newEmail: data.email, callbackURL: "/provider/profile" } });
   });
 
 const setupRevision = z.number().int().nonnegative();
@@ -222,7 +243,7 @@ export const submitOffering = createServerFn({ method: "POST" })
       const [submitted] = await transaction.insert(providerService).values({ providerId: account.id, serviceId: data.serviceId })
         .onConflictDoUpdate({ target: [providerService.providerId, providerService.serviceId],
           set: { active: true, approval: "pending", reviewedBy: null, reviewedAt: null, rejectionReason: null },
-          setWhere: or(eq(providerService.approval, "rejected"), eq(providerService.active, false)),
+          setWhere: eq(providerService.approval, "rejected"),
         }).returning({ id: providerService.serviceId });
       if (submitted) await notifyAdmin(transaction, "A service offering is ready for review.");
     });
@@ -375,21 +396,26 @@ export const reviewCategory = createServerFn({ method: "POST" })
         await transaction.execute(sql`lock table ${service} in share row exclusive mode`);
         const [existing] = await transaction.select({ id: service.id }).from(service).where(sql`lower(${service.name}) = lower(${suggestion.name})`);
         const category = existing ?? (await transaction.insert(service).values({ name: suggestion.name }).returning({ id: service.id }))[0];
-        const [added] = await transaction.insert(providerService).values({ providerId: suggestion.providerId, serviceId: category.id })
-          .onConflictDoNothing().returning({ id: providerService.serviceId });
-        if (added) {
-          await notifyAdmin(transaction, `Review the provider’s offering for ${suggestion.name}.`);
-          await notify(transaction, suggestion.providerId, `${suggestion.name} was approved and added to My services. Your offering is pending review.`);
-          return;
-        }
+        const reviewed = { approval: "approved" as const, reviewedBy: admin.id, reviewedAt: suggestion.reviewedAt, rejectionReason: null };
+        await transaction.insert(providerService).values({ providerId: suggestion.providerId, serviceId: category.id, ...reviewed })
+          .onConflictDoUpdate({ target: [providerService.providerId, providerService.serviceId], set: reviewed,
+            setWhere: ne(providerService.approval, "approved") });
+        await notify(transaction, suggestion.providerId, `${suggestion.name} was approved and is listed in My services.`);
+        return;
       }
       await notify(transaction, suggestion.providerId, `Your category suggestion for ${suggestion.name} was ${data.decision}.`);
     });
   });
 
-export const removeOffering = createServerFn({ method: "POST" })
-  .validator(z.object({ serviceId: uuid }))
+export const setOfferingActive = createServerFn({ method: "POST" })
+  .validator(z.object({ serviceId: uuid, active: z.boolean() }))
   .handler(async ({ data }) => {
     const provider = await requireUser("provider");
-    await db.update(providerService).set({ active: false }).where(and(eq(providerService.providerId, provider.id), eq(providerService.serviceId, data.serviceId)));
+    await db.transaction(async (transaction) => {
+      const [updated] = await transaction.update(providerService).set({ active: data.active })
+        .where(and(eq(providerService.providerId, provider.id), eq(providerService.serviceId, data.serviceId),
+          ne(providerService.approval, "rejected"), ne(providerService.active, data.active)))
+        .returning({ approval: providerService.approval });
+      if (data.active && updated?.approval === "pending") await notifyAdmin(transaction, "A service offering is ready for review.");
+    });
   });
