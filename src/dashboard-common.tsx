@@ -10,7 +10,7 @@ import { MappedAddressInput } from "./address-map";
 import { ActionForm, formValue } from "./action-form";
 import { saveProfile } from "./workspace.functions";
 
-export function useDashboardActions(role: keyof typeof authRoutes) {
+export function useWorkspaceUpdates() {
   const router = useRouter();
   useEffect(() => {
     const stream = new EventSource("/api/updates");
@@ -18,6 +18,10 @@ export function useDashboardActions(role: keyof typeof authRoutes) {
     stream.addEventListener("workspace", refresh);
     return () => stream.close();
   }, [router]);
+}
+
+export function useDashboardActions(role: keyof typeof authRoutes) {
+  useWorkspaceUpdates();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);

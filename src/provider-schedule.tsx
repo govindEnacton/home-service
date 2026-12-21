@@ -38,13 +38,13 @@ const slotTones: Partial<Record<ScheduleStatus, string>> = {
   "Ended Early": "border-red-300 bg-red-50 text-red-950 dark:border-red-700 dark:bg-red-950 dark:text-red-100",
 };
 const legend = [
-  ["Available", "Available"], ["Held", "Held or booked"],
-  ["Unavailable", "Unavailable"], ["Past", "Elapsed"], ["Completed", "Work done"],
+  ["Available", "Available"], ["Held", "Held or booked"], ["Completed", "Work done"],
 ] as const;
 const slotLayout = "flex min-h-16 w-full flex-col items-center justify-center gap-1 px-2 py-2 text-center";
 const slotGrid = "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4";
 type Slot = ProviderWorkspace["slots"][number];
 type ProviderRequest = ProviderWorkspace["requests"][number];
+type SlotOffer = ProviderWorkspace["slotOffers"][number];
 const asDate = (day: string) => new Date(day + "T12:00:00Z");
 function addDays(day: string, days: number) {
   const date = asDate(day);
@@ -88,6 +88,7 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
   const firstDay = addDays(day, -((asDate(day).getUTCDay() + 6) % 7));
   const days = Array.from({ length: 7 }, (_, index) => addDays(firstDay, index));
   const visits = new Map<number, ProviderRequest>();
+  const offerVisits = new Map<number, SlotOffer>();
 
   // Visits stay in the agenda after their availability window has ended.
   const windows = new Map(workspace.slots.map((slot) => [slot.startsAt.getTime(), slot]));
@@ -97,6 +98,12 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
     const start = visit.startsAt.getTime();
     visits.set(start, request);
     windows.set(start, { startsAt: visit.startsAt, endsAt: visit.endsAt, status: "available", reserved: true });
+  }
+  for (const offer of workspace.slotOffers) {
+    if (offer.cancelledAt || !offer.endsAt || !offer.holdUntil || (!offer.confirmedAt && offer.holdUntil.getTime() <= now)) continue;
+    const start = offer.startsAt.getTime();
+    offerVisits.set(start, offer);
+    windows.set(start, { startsAt: offer.startsAt, endsAt: offer.endsAt, status: "available", reserved: true });
   }
   const custom = [...windows.values()].filter(({ startsAt, endsAt }) =>
     !isAvailabilityHour(startsAt, endsAt) && dayKey.format(startsAt) <= day && dayKey.format(endsAt.getTime() - 1) >= day,
@@ -199,7 +206,6 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
           <h3 className="text-sm font-semibold" aria-live="polite">{fullDay.format(asDate(day))}</h3>
           <p className="text-sm text-muted-foreground">Select the slots you can work, then save. Switching dates discards unsaved changes.</p>
           <ul aria-label="Slot status legend" className="flex flex-wrap gap-2">
-            <li className={cn("rounded-md border px-2 py-1 text-xs font-medium", selectedTone)}>New selection</li>
             {legend.map(([status, label]) => <li key={status} className={cn("rounded-md border px-2 py-1 text-xs font-medium", slotTones[status] ?? idleTone)}>
               {label}
             </li>)}
@@ -214,6 +220,7 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
           <ul aria-label="Hourly availability" className={slotGrid}>
             {grid.map(({ slot, overlap }) => <ScheduleSlot key={slot.startsAt.toISOString()} slot={slot}
               request={overlap ? undefined : visits.get(slot.startsAt.getTime())} overlap={overlap}
+              offer={overlap ? undefined : offerVisits.get(slot.startsAt.getTime())}
               past={slot.startsAt.getTime() <= now} selected={isSelected(slot)} saving={saving}
               onToggle={!overlap && canEdit(slot) ? () => selectSlots([slot], !isSelected(slot)) : undefined} />)}
           </ul>
@@ -222,6 +229,7 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
             <ul aria-label="Custom slots" className={slotGrid}>
               {custom.map(slot => <ScheduleSlot key={slot.startsAt.toISOString()} slot={slot}
                 request={visits.get(slot.startsAt.getTime())} past={slot.startsAt.getTime() <= now}
+                offer={offerVisits.get(slot.startsAt.getTime())}
                 selected={isSelected(slot)} saving={saving}
                 onToggle={canEdit(slot) ? () => selectSlots([slot], !isSelected(slot)) : undefined} />)}
             </ul>
@@ -241,8 +249,8 @@ export function ProviderSchedule({ workspace }: { workspace: ProviderWorkspace }
   </>;
 }
 
-function ScheduleSlot({ slot, request, past, overlap, selected, saving, onToggle }: {
-  slot: Slot; request?: ProviderRequest; past: boolean; overlap?: boolean; selected: boolean;
+function ScheduleSlot({ slot, request, offer, past, overlap, selected, saving, onToggle }: {
+  slot: Slot; request?: ProviderRequest; offer?: SlotOffer; past: boolean; overlap?: boolean; selected: boolean;
   saving: boolean; onToggle?: () => void;
 }) {
   const { startsAt, endsAt } = slot;
@@ -255,6 +263,7 @@ function ScheduleSlot({ slot, request, past, overlap, selected, saving, onToggle
   if (request) status = request.status === "accepted"
     ? request.visit?.confirmedAt ? "Booked" : "Held"
     : requestStatusLabels[request.status];
+  if (offer) status = offer.endedAt ? "Completed" : offer.startedAt ? "In Progress" : offer.confirmedAt ? "Booked" : "Held";
 
   const changed = Boolean(onToggle) && selected !== (slot.status === "available");
   const tone = changed ? selected ? selectedTone : idleTone : slotTones[status] ?? idleTone;
@@ -268,9 +277,11 @@ function ScheduleSlot({ slot, request, past, overlap, selected, saving, onToggle
       </span>
     </Button> : <div className={slotLayout}>
         <span className="text-sm font-semibold tabular-nums">{range}</span>
-        <span className={status === "Past" ? "sr-only" : "text-xs font-medium"}>{status === "Past" ? "Elapsed" : status}</span>
+        <span className={status === "Past" ? "sr-only" : "text-xs font-medium"}>{status === "Completed" ? "Work done" : status}</span>
         {request && <Link {...providerRequestLink(request)}
           className="line-clamp-2 text-xs wrap-anywhere underline underline-offset-2">{request.description}</Link>}
+        {offer && <Link to="/provider/$view" params={{ view: "bookings" }} search={{ status: offer.endedAt ? "completed" : "active" }}
+          hash={`offer-${offer.id}`} className="text-xs underline underline-offset-2">Tap repair</Link>}
       </div>}
   </li>;
 }

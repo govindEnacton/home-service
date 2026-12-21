@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { adminProfile, notification, providerAvailability, serviceProvider, serviceRequest, visit } from "@/db/schema";
+import { adminProfile, notification, providerAvailability, serviceProvider, serviceRequest, slotBooking, visit } from "@/db/schema";
 
 import { visitHoldDeadline } from "./visit-hold";
 
@@ -24,9 +24,14 @@ async function notifyHoldExpired(transaction: Transaction, requestIds: string[])
   if (!requestIds.length) return;
   const requests = await transaction.select({ id: serviceRequest.id, customerId: serviceRequest.customerId, providerId: serviceRequest.providerId })
     .from(serviceRequest).where(inArray(serviceRequest.id, requestIds));
-  await transaction.insert(notification).values(requests.flatMap((request) => [request.customerId, request.providerId].map((recipientId) => ({
-    recipientId, requestId: request.id, message: "The proposed visit expired. The provider can offer another time.",
-  }))));
+  const bookings = await transaction.select({ requestId: slotBooking.requestId }).from(slotBooking).where(inArray(slotBooking.requestId, requestIds));
+  const checkoutRequests = new Set(bookings.map((booking) => booking.requestId));
+  await transaction.insert(notification).values(requests.flatMap((request) => [request.customerId, request.providerId].map((recipientId) => {
+    const checkout = checkoutRequests.has(request.id);
+    return { recipientId, requestId: checkout ? undefined : request.id, message: checkout
+      ? "The Tap repair hold expired. The slot is available again."
+      : "The proposed visit expired. The provider can offer another time." };
+  })));
 }
 
 export async function expireRequestsAndHolds() {
@@ -37,6 +42,12 @@ export async function expireRequestsAndHolds() {
     if (expired.length) await transaction.insert(notification).values(expired.map((request) => ({
       recipientId: request.customerId, requestId: request.id, message: "Your request expired. You can choose another provider.",
     })));
+    const unmatched = await transaction.update(slotBooking).set({ expiredAt: sql`now()` }).where(and(
+      isNull(slotBooking.requestId), isNull(slotBooking.expiredAt), isNull(slotBooking.cancelledAt), lte(slotBooking.responseDeadline, sql`now()`),
+    )).returning({ customerId: slotBooking.customerId });
+    if (unmatched.length) await transaction.insert(notification).values(unmatched.map(({ customerId }) => ({
+      recipientId: customerId, message: "No provider accepted the Tap repair slot. Choose another time.",
+    })));
     const holds = await transaction.update(visit).set({ releasedAt: sql`now()` }).where(and(
       isNull(visit.releasedAt), isNull(visit.confirmedAt), lte(visit.holdUntil, sql`now()`),
     )).returning({ requestId: visit.requestId });
@@ -46,6 +57,7 @@ export async function expireRequestsAndHolds() {
 
 async function lockRequest(transaction: Transaction, requestId: string, actorId: string) {
   const [request] = await transaction.select().from(serviceRequest).where(and(eq(serviceRequest.id, requestId),
+    sql`not exists (select 1 from slot_booking b where b.request_id = ${serviceRequest.id})`,
     sql`(${serviceRequest.providerId} = ${actorId} or ${serviceRequest.customerId} = ${actorId})`,
   )).for("update");
   if (!request) throw new Error("This request is unavailable.");
@@ -61,7 +73,7 @@ async function releaseVisit(transaction: Transaction, active: ActiveVisit, now: 
   await transaction.update(visit).set({ releasedAt: now, codeNonce: null, codeExpiresAt: null }).where(eq(visit.id, active.id));
 }
 
-async function reserveSlot(transaction: Transaction, request: Request, slotStart: string) {
+export async function reserveSlot(transaction: Transaction, request: Pick<Request, "id" | "providerId">, slotStart: string, checkoutHoldMs?: number) {
   const startsAt = new Date(slotStart);
   const [slot] = await transaction.select().from(providerAvailability).where(and(
     eq(providerAvailability.providerId, request.providerId), eq(providerAvailability.startsAt, startsAt),
@@ -75,7 +87,7 @@ async function reserveSlot(transaction: Transaction, request: Request, slotStart
   await notifyHoldExpired(transaction, reclaimed.map((hold) => hold.requestId));
   const [reserved] = await transaction.insert(visit).values({
     providerId: slot.providerId, startsAt: slot.startsAt, endsAt: slot.endsAt, requestId: request.id,
-    holdUntil: visitHoldDeadline(now, slot.startsAt),
+    holdUntil: checkoutHoldMs === undefined ? visitHoldDeadline(now, slot.startsAt) : new Date(Math.min(now.getTime() + checkoutHoldMs, slot.startsAt.getTime())),
   }).onConflictDoNothing().returning({ id: visit.id });
   if (!reserved) throw new Error("That slot is already reserved. Choose another time.");
 }

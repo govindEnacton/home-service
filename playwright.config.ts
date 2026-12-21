@@ -23,7 +23,10 @@ export default defineConfig({
       BREVO_SMTP_KEY: "playwright-smtp-key",
       GOOGLE_CLIENT_ID: "playwright-google-client",
       GOOGLE_CLIENT_SECRET: "playwright-google-secret",
-      NODE_OPTIONS: `--import=${new URL("./tests/support/smtp.mjs", import.meta.url).href}`,
+      RAZORPAY_KEY_ID: "rzp_test_playwright",
+      RAZORPAY_KEY_SECRET: "playwright-razorpay-secret",
+      RAZORPAY_BOOKING_WEBHOOK_SECRET: "playwright-razorpay-webhook-secret",
+      NODE_OPTIONS: `--import=${new URL("./tests/support/smtp.mjs", import.meta.url).href} --import=${new URL("./tests/support/razorpay.mjs", import.meta.url).href}`,
     },
   },
 });

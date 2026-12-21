@@ -71,3 +71,25 @@ export async function sendCustomerCode(email: string, code: string) {
     throw error;
   }
 }
+
+export async function sendBookingVisitCode(email: string, stage: "arrival" | "completion", code: string, minutes: number) {
+  if (!transport) throw new Error("Email delivery is temporarily unavailable.");
+  const title = stage === "arrival" ? "Confirm your provider’s arrival" : "Confirm your service is finished";
+  const instruction = stage === "arrival"
+    ? "Share this code only with your assigned provider once they arrive."
+    : "Share this code only with your assigned provider once you’re satisfied the work is complete.";
+  const expiry = `This Tap repair ${stage} code expires in ${minutes} minutes.`;
+  await transport.sendMail({
+    from,
+    to: email,
+    subject: `Home Service · ${title}`,
+    text: `${title}\n\n${code}\n\n${instruction} ${expiry}`,
+    html: `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<body style="margin:0;background:#f4f0fa;color:#211b2b;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td align="center" style="padding:28px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;text-align:left;background:#fff;border-radius:16px">
+<tr><td style="padding:24px 24px 0;font-size:16px;font-weight:bold">Home Service</td></tr><tr><td style="padding:16px 24px 24px">
+<h1 style="margin:0 0 12px;font-size:24px;line-height:1.3">${title}</h1><p style="margin:0 0 18px;line-height:1.5">${instruction}</p>
+<p dir="ltr" style="margin:0;padding:16px;background:#eee8f7;border-radius:8px;font-size:30px;letter-spacing:5px;font-weight:bold;text-align:center">${code}</p>
+<p style="margin:12px 0 0;line-height:1.5;color:#504662">${expiry}</p></td></tr></table></td></tr></table></body></html>`,
+  });
+}

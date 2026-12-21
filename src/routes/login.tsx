@@ -1,10 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getCustomerSignIn } from "../auth.functions";
 import { CustomerSignIn } from "../customer-sign-in";
+import { readPin, storefrontSearch, type StorefrontSearch } from "../storefront-catalog";
 
 export const Route = createFileRoute("/login")({
-  validateSearch: (search: Record<string, unknown>): { error?: string } => ({
+  validateSearch: (search: Record<string, unknown>): StorefrontSearch & { error?: string; next?: "storefront" | "tap-repair"; slot?: string; pin?: string } => ({
     error: typeof search.error === "string" ? search.error : undefined,
+    next: search.next === "storefront" || search.next === "tap-repair" ? search.next : undefined,
+    slot: typeof search.slot === "string" && search.slot.length <= 30 ? search.slot : undefined,
+    pin: readPin(search.pin),
+    ...storefrontSearch(search),
   }),
   beforeLoad: () => getCustomerSignIn(),
   component: Login,
@@ -12,6 +17,8 @@ export const Route = createFileRoute("/login")({
 
 function Login() {
   const { email, google } = Route.useRouteContext();
-  const { error } = Route.useSearch();
-  return <CustomerSignIn emailAvailable={email} google={google} error={error} />;
+  const { error, next, category, package: service, q, slot, pin } = Route.useSearch();
+  return <CustomerSignIn emailAvailable={email} google={google} error={error}
+    tapRepair={next === "tap-repair" ? { slot, pin } : undefined}
+    storefront={next === "storefront" ? { category, package: service, q } : undefined} />;
 }

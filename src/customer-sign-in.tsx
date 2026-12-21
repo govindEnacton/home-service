@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { AuthBrandPanel } from "./auth-brand-panel";
+import type { StorefrontSearch } from "./storefront-catalog";
 
 const googleErrors: Record<string, string> = {
   account_not_linked: "Sign in with an email code once to verify your existing account. Then you can use Google with the same email.",
@@ -14,10 +15,11 @@ const googleErrors: Record<string, string> = {
   google_email_unverified: "Choose a Google account with a verified email, or continue with email.",
 };
 
-export function CustomerSignIn({ emailAvailable, google, error }: {
-  emailAvailable: boolean; google: boolean; error?: string;
+export function CustomerSignIn({ emailAvailable, google, error, storefront, tapRepair }: {
+  emailAvailable: boolean; google: boolean; error?: string; storefront?: StorefrontSearch; tapRepair?: { slot?: string; pin?: string };
 }) {
   const navigate = useNavigate();
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [ready, setReady] = useState(false);
@@ -81,7 +83,9 @@ export function CustomerSignIn({ emailAvailable, google, error }: {
         if (result.error.status === 429) throw new Error("Too many attempts. Wait a minute and try again.");
         throw new Error(expired ? "Request a new code to continue." : "The code didn’t match. Check your email and try again.");
       }
-      await navigate({ to: "/dashboard", search: {}, replace: true });
+      if (tapRepair) await navigate({ to: "/book/tap-repair", search: tapRepair, replace: true });
+      else if (storefront) await navigate({ to: "/", search: storefront, replace: true });
+      else await navigate({ to: "/dashboard", search: {}, replace: true });
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "Couldn’t sign in. Try again.");
     } finally {
@@ -102,7 +106,13 @@ export function CustomerSignIn({ emailAvailable, google, error }: {
           setBusy(true);
           setMessage("");
           try {
-            const result = await authClient.signIn.social({ provider: "google", callbackURL: "/dashboard", errorCallbackURL: "/login" });
+            const result = await authClient.signIn.social({
+              provider: "google",
+              callbackURL: tapRepair ? router.buildLocation({ to: "/book/tap-repair", search: tapRepair }).href
+                : storefront ? router.buildLocation({ to: "/", search: storefront }).href : "/dashboard",
+              errorCallbackURL: tapRepair ? router.buildLocation({ to: "/login", search: { next: "tap-repair", ...tapRepair } }).href
+                : storefront ? router.buildLocation({ to: "/login", search: { next: "storefront", ...storefront } }).href : "/login",
+            });
             if (result.error) throw new Error();
           } catch {
             setMessage("Couldn’t open Google sign-in. Try again or continue with email.");

@@ -2,6 +2,14 @@
 
 TanStack Start app for customers requesting home services, providers managing offerings, and an admin reviewing providers and offerings. See the [v1 technical design](docs/v1-technical-design.md).
 
+The [V2 roadmap](docs/v2-roadmap.md) records the Surat storefront decisions, verification, and remaining features.
+
+## Tap repair test checkout
+
+Set `RAZORPAY_KEY_ID` to a Razorpay Test Mode key ID and `RAZORPAY_KEY_SECRET` to its secret in `.env`. Use automatic capture in Razorpay Test Mode. Once a provider accepts, the held Tap repair booking opens Standard Checkout for the pilot price of ₹299. The customer can check payment status from the booking page. The running server also reconciles pending orders and refunds after the first app request.
+
+For a public test deployment, register `payment.captured` at `/api/razorpay/booking-webhook` and set `RAZORPAY_BOOKING_WEBHOOK_SECRET` to the webhook’s separate secret. Local checkout uses the signed browser callback and reconciliation. [Razorpay Standard Checkout](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/) · [Webhook setup and signature verification](https://razorpay.com/docs/webhooks/validate-test/)
+
 ## Run locally
 
 1. Install dependencies with `bun install`.

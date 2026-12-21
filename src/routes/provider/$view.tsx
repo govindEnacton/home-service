@@ -10,10 +10,10 @@ export const Route = createFileRoute("/provider/$view")({
     error: typeof search.error === "string" ? search.error : undefined,
     status: isBookingGroup(search.status) ? search.status : undefined,
   }),
-  loaderDeps: ({ search }) => ({ status: search.status }),
-  loader: async ({ params, location, deps }) => {
+  loader: async ({ params, location }) => {
     if (!isProviderPage(params.view)) throw notFound();
-    const workspace = await getWorkspace({ data: { providerPage: params.view, hash: location.hash, status: deps.status } });
+    const status = "status" in location.search ? location.search.status : undefined;
+    const workspace = await getWorkspace({ data: { providerPage: params.view, hash: location.hash, status: isBookingGroup(status) ? status : undefined } });
     if (workspace.role !== "provider") throw notFound();
     if (params.view === "services") throw redirect({ to: "/provider/$view", params: { view: "profile" }, hash: "offerings", replace: true });
     return { workspace, view: params.view };

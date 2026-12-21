@@ -1,15 +1,17 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
+import { getCookie, getRequestHeaders, getRequestUrl, setCookie, setResponseHeader } from "@tanstack/react-start/server";
 import { redirect } from "@tanstack/react-router";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, serviceProvider, serviceRequest, user, visit } from "@/db/schema";
+import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, servicePackage, serviceProvider, serviceRequest, slotBooking, user, visit } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { emailCustomerAuth } from "@/lib/customer-auth.server";
 import { coverage, formatProviderAddress, isAvailabilityHour, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
 import { bookingGroups, providerPages, type BookingGroup, type ProviderPage } from "./provider-pages";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
+import { pinPattern, pilotPins, serviceSlugPattern } from "./storefront-catalog";
+import { findTapRepairSlots, listCustomerBookings, listProviderSlotOffers } from "./slot-booking.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.uuid();
@@ -49,6 +51,65 @@ function discoverableOfferings(database: Pick<typeof db, "select">, serviceId: s
     ));
 }
 
+const storefrontPinCookie = "home-service-pin";
+const indianPin = z.string().trim().regex(pinPattern, "Enter a six-digit PIN code.");
+
+async function storefrontLocation() {
+  setResponseHeader("Cache-Control", "private, no-store");
+  const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+  const [profile] = account?.role === "customer"
+    ? await db.select({ pin: customerProfile.postalCode }).from(customerProfile).where(eq(customerProfile.userId, account.id))
+    : [];
+  const guestPin = indianPin.safeParse(getCookie(storefrontPinCookie)).data;
+  const pin = indianPin.safeParse(profile?.pin).data ?? guestPin;
+  return { role: account?.role, pin, guestPinToSave: account?.role === "customer" && !profile?.pin ? guestPin : undefined };
+}
+
+function storefrontPackages() {
+  return db.select({ slug: servicePackage.slug, name: servicePackage.name, description: servicePackage.description,
+    minutes: servicePackage.minutes, category: service.name }).from(servicePackage).innerJoin(service, eq(service.id, servicePackage.serviceId));
+}
+
+export const getStorefront = createServerFn({ method: "GET" }).handler(storefrontLocation);
+
+export const getStorefrontCatalog = createServerFn({ method: "GET" }).handler(async () => {
+  const [location, packages] = await Promise.all([storefrontLocation(), storefrontPackages().orderBy(asc(servicePackage.name))]);
+  return { ...location, packages };
+});
+
+export const getStorefrontService = createServerFn({ method: "GET" })
+  .validator(z.object({ slug: z.string().max(80).regex(serviceSlugPattern) }))
+  .handler(async ({ data }) => {
+    const [location, packages] = await Promise.all([storefrontLocation(), storefrontPackages().where(eq(servicePackage.slug, data.slug))]);
+    const [entry] = packages;
+    let availability: "no-pin" | "outside-pilot" | "not-open" | "available" | "no-times" | "check-failed" = entry?.slug === "tap-repair" ? "no-pin" : "not-open";
+    if (entry?.slug === "tap-repair" && location.pin) {
+      if (!pilotPins.includes(location.pin)) availability = "outside-pilot";
+      else {
+        try { availability = (await findTapRepairSlots(location.pin)).length ? "available" : "no-times"; }
+        catch { availability = "check-failed"; }
+      }
+    }
+    return { ...location, entry, availability };
+  });
+
+export const saveStorefrontPin = createServerFn({ method: "POST" })
+  .validator(z.object({ pin: indianPin, useGuestDefault: z.boolean().optional() }))
+  .handler(async ({ data }) => {
+    const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+    if (data.useGuestDefault && (account?.role !== "customer" || getCookie(storefrontPinCookie) !== data.pin)) return;
+    if (account?.role === "customer") {
+      await db.insert(customerProfile).values({ userId: account.id, postalCode: data.pin })
+        .onConflictDoUpdate({ target: customerProfile.userId, set: { postalCode: data.pin },
+          setWhere: data.useGuestDefault ? isNull(customerProfile.postalCode) : undefined });
+    }
+    if (!data.useGuestDefault) {
+      setCookie(storefrontPinCookie, data.pin, {
+        path: "/", sameSite: "lax", httpOnly: true, secure: getRequestUrl().protocol === "https:", maxAge: 60 * 60 * 24 * 180,
+      });
+    }
+  });
+
 function requestsFor(accountId: string, isProvider: boolean) {
   const contactVisible = sql`(${serviceRequest.status} in ('accepted', 'in_progress', 'completed', 'ended_early')
     or (${serviceRequest.status} = 'cancelled' and ${serviceRequest.respondedAt} is not null))`;
@@ -63,9 +124,44 @@ function requestsFor(accountId: string, isProvider: boolean) {
   }).from(serviceRequest).innerJoin(service, eq(service.id, serviceRequest.serviceId))
     .innerJoin(user, eq(user.id, isProvider ? serviceRequest.customerId : serviceRequest.providerId))
     .leftJoin(visit, and(eq(visit.requestId, serviceRequest.id), isNull(visit.releasedAt)))
-    .where(eq(isProvider ? serviceRequest.providerId : serviceRequest.customerId, accountId))
+    .where(and(eq(isProvider ? serviceRequest.providerId : serviceRequest.customerId, accountId),
+      sql`not exists (select 1 from slot_booking b where b.request_id = ${serviceRequest.id})`))
     .orderBy(desc(serviceRequest.createdAt));
 }
+
+function readInbox(accountId: string) {
+  return db.select({ id: notification.id, message: notification.message, requestId: notification.requestId,
+    readAt: notification.readAt, createdAt: notification.createdAt, bookingId: slotBooking.id })
+    .from(notification)
+    .leftJoin(slotBooking, and(eq(slotBooking.requestId, notification.requestId), eq(slotBooking.customerId, accountId)))
+    .where(eq(notification.recipientId, accountId))
+    .orderBy(desc(sql`${notification.readAt} is null`), desc(notification.createdAt)).limit(30);
+}
+
+const readCustomerProfile = (id: string) => db.select({ address: customerProfile.address, postalCode: customerProfile.postalCode })
+  .from(customerProfile).where(eq(customerProfile.userId, id));
+
+async function requireCustomerPage(destination: "bookings" | "profile") {
+  setResponseHeader("Cache-Control", "private, no-store");
+  const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+  if (!account) throw redirect({ to: "/login", search: { next: destination } });
+  if (account.role !== "customer") throw redirect({ to: "/dashboard" });
+  return account;
+}
+
+export const getCustomerBookings = createServerFn({ method: "GET" })
+  .validator(z.object({ status: z.enum(bookingGroups), page: z.number().int().min(1).max(1_000_000) }))
+  .handler(async ({ data }) => {
+    const account = await requireCustomerPage("bookings");
+    const [bookings, inbox] = await Promise.all([listCustomerBookings(account.id, data.status, data.page), readInbox(account.id)]);
+    return { ...bookings, inbox };
+  });
+
+export const getCustomerProfile = createServerFn({ method: "GET" }).handler(async () => {
+  const account = await requireCustomerPage("profile");
+  const [[profile], inbox] = await Promise.all([readCustomerProfile(account.id), readInbox(account.id)]);
+  return { profile, inbox, name: account.name, phone: account.phone };
+});
 
 export const getWorkspace = createServerFn({ method: "GET" })
   .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional(), providerPage: z.enum(providerPages).optional(), hash: z.string().optional(), status: z.enum(bookingGroups).optional() }))
@@ -73,10 +169,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
     const account = await requireUser(undefined, data.providerPage ? { page: data.providerPage, hash: data.hash, status: data.status } : undefined);
     if (data.providerPage && account.role !== "provider") throw redirect({ to: "/dashboard", replace: true });
     const viewer = { name: account.name, phone: account.phone };
-    const inbox = await db.select({ id: notification.id, message: notification.message, requestId: notification.requestId,
-      readAt: notification.readAt, createdAt: notification.createdAt })
-      .from(notification).where(eq(notification.recipientId, account.id))
-      .orderBy(desc(sql`${notification.readAt} is null`), desc(notification.createdAt)).limit(30);
+    const inbox = await readInbox(account.id);
     if (account.role === "admin") {
       const [profiles, offerings, suggestions] = await Promise.all([
         db.select({ providerId: user.id, name: user.name, address: serviceProvider.address, phone: user.phone })
@@ -96,7 +189,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
 
     const catalog = await db.select().from(service).orderBy(asc(service.name));
     if (account.role === "provider") {
-      const [profiles, areas, offerings, requests, slots, suggestions, feedback] = await Promise.all([
+      const [profiles, areas, offerings, requests, slots, suggestions, feedback, slotOffers] = await Promise.all([
         db.select({ address: serviceProvider.address, approval: serviceProvider.approval, reason: serviceProvider.rejectionReason })
           .from(serviceProvider).where(eq(serviceProvider.userId, account.id)),
         db.select({ postalCode: providerServiceArea.postalCode }).from(providerServiceArea)
@@ -114,19 +207,22 @@ export const getWorkspace = createServerFn({ method: "GET" })
         db.select({ id: categorySuggestion.id, name: categorySuggestion.name, approval: categorySuggestion.approval, reason: categorySuggestion.rejectionReason })
           .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
         data.providerPage === "feedback" ? db.select({
-          requestId: serviceFeedback.requestId, serviceName: service.name, customerName: user.name, rating: serviceFeedback.rating,
+          requestId: serviceFeedback.requestId, serviceName: sql<string>`case when ${slotBooking.id} is not null then 'Tap repair' else ${service.name} end`, customerName: user.name, rating: serviceFeedback.rating,
           comment: serviceFeedback.comment, createdAt: serviceFeedback.createdAt,
         }).from(serviceFeedback).innerJoin(serviceRequest, eq(serviceFeedback.requestId, serviceRequest.id))
           .innerJoin(service, eq(serviceRequest.serviceId, service.id))
           .innerJoin(user, eq(serviceFeedback.customerId, user.id))
+          .leftJoin(slotBooking, eq(slotBooking.requestId, serviceRequest.id))
           .where(eq(serviceRequest.providerId, account.id)).orderBy(desc(serviceFeedback.createdAt)) : [],
+        data.providerPage === "incoming-requests" || data.providerPage === "bookings" || data.providerPage === "overview" || data.providerPage === "availability"
+          ? listProviderSlotOffers(account.id) : [],
       ]);
       const [draft] = profiles.length ? [] : await db.select().from(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
-      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, feedback, catalog, inbox };
+      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, feedback, slotOffers, catalog, inbox };
     }
 
     const [profiles, requests, matches] = await Promise.all([
-      db.select({ address: customerProfile.address, postalCode: customerProfile.postalCode }).from(customerProfile).where(eq(customerProfile.userId, account.id)),
+      readCustomerProfile(account.id),
       requestsFor(account.id, false),
       data.serviceId && data.postalCode
         ? discoverableOfferings(db, data.serviceId, data.postalCode).orderBy(asc(user.name))
@@ -296,7 +392,7 @@ export const submitRequest = createServerFn({ method: "POST" })
       const location = { address: job.address, postalCode: job.postalCode };
       const profile = transaction.insert(customerProfile).values({ userId: customer.id, ...location });
       if (saveDefault) await profile.onConflictDoUpdate({ target: customerProfile.userId, set: location });
-      else await profile.onConflictDoNothing({ target: customerProfile.userId });
+      else await profile.onConflictDoUpdate({ target: customerProfile.userId, set: { address: job.address }, setWhere: isNull(customerProfile.address) });
 
       const [request] = await transaction.insert(serviceRequest).values({
         ...job, id: requestId, customerId: customer.id, responseDeadline: sql`now() + interval '24 hours'`,

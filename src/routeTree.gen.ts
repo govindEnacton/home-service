@@ -16,11 +16,15 @@ import { Route as PageRouteImport } from './routes/page'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AdminLoginRouteImport } from './routes/admin/login'
 import { Route as ApiUpdatesRouteImport } from './routes/api/updates'
+import { Route as BookIdRouteImport } from './routes/book/$id'
+import { Route as BookTapRepairRouteImport } from './routes/book/tap-repair'
 import { Route as ProviderIndexRouteImport } from './routes/provider/index'
 import { Route as ProviderViewRouteImport } from './routes/provider/$view'
 import { Route as ProviderLoginRouteImport } from './routes/provider/login'
 import { Route as ProviderSignupRouteImport } from './routes/provider/signup'
+import { Route as ServicesSlugRouteImport } from './routes/services/$slug'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiRazorpayBookingWebhookRouteImport } from './routes/api/razorpay/booking-webhook'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -57,6 +61,16 @@ const ApiUpdatesRoute = ApiUpdatesRouteImport.update({
   path: '/api/updates',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BookIdRoute = BookIdRouteImport.update({
+  id: '/book/$id',
+  path: '/book/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BookTapRepairRoute = BookTapRepairRouteImport.update({
+  id: '/book/tap-repair',
+  path: '/book/tap-repair',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProviderIndexRoute = ProviderIndexRouteImport.update({
   id: '/provider/',
   path: '/provider/',
@@ -77,11 +91,22 @@ const ProviderSignupRoute = ProviderSignupRouteImport.update({
   path: '/provider/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ServicesSlugRoute = ServicesSlugRouteImport.update({
+  id: '/services/$slug',
+  path: '/services/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiRazorpayBookingWebhookRoute =
+  ApiRazorpayBookingWebhookRouteImport.update({
+    id: '/api/razorpay/booking-webhook',
+    path: '/api/razorpay/booking-webhook',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -91,11 +116,15 @@ export interface FileRoutesByFullPath {
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/book/$id': typeof BookIdRoute
+  '/book/tap-repair': typeof BookTapRepairRoute
   '/provider/$view': typeof ProviderViewRoute
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
+  '/services/$slug': typeof ServicesSlugRoute
   '/provider/': typeof ProviderIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/razorpay/booking-webhook': typeof ApiRazorpayBookingWebhookRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -105,11 +134,15 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/book/$id': typeof BookIdRoute
+  '/book/tap-repair': typeof BookTapRepairRoute
   '/provider/$view': typeof ProviderViewRoute
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
+  '/services/$slug': typeof ServicesSlugRoute
   '/provider': typeof ProviderIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/razorpay/booking-webhook': typeof ApiRazorpayBookingWebhookRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -120,11 +153,15 @@ export interface FileRoutesById {
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
+  '/book/$id': typeof BookIdRoute
+  '/book/tap-repair': typeof BookTapRepairRoute
   '/provider/$view': typeof ProviderViewRoute
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
+  '/services/$slug': typeof ServicesSlugRoute
   '/provider/': typeof ProviderIndexRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/razorpay/booking-webhook': typeof ApiRazorpayBookingWebhookRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -136,11 +173,15 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin/login'
     | '/api/updates'
+    | '/book/$id'
+    | '/book/tap-repair'
     | '/provider/$view'
     | '/provider/login'
     | '/provider/signup'
+    | '/services/$slug'
     | '/provider/'
     | '/api/auth/$'
+    | '/api/razorpay/booking-webhook'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -150,11 +191,15 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin/login'
     | '/api/updates'
+    | '/book/$id'
+    | '/book/tap-repair'
     | '/provider/$view'
     | '/provider/login'
     | '/provider/signup'
+    | '/services/$slug'
     | '/provider'
     | '/api/auth/$'
+    | '/api/razorpay/booking-webhook'
   id:
     | '__root__'
     | '/'
@@ -164,11 +209,15 @@ export interface FileRouteTypes {
     | '/signup'
     | '/admin/login'
     | '/api/updates'
+    | '/book/$id'
+    | '/book/tap-repair'
     | '/provider/$view'
     | '/provider/login'
     | '/provider/signup'
+    | '/services/$slug'
     | '/provider/'
     | '/api/auth/$'
+    | '/api/razorpay/booking-webhook'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -179,11 +228,15 @@ export interface RootRouteChildren {
   SignupRoute: typeof SignupRoute
   AdminLoginRoute: typeof AdminLoginRoute
   ApiUpdatesRoute: typeof ApiUpdatesRoute
+  BookIdRoute: typeof BookIdRoute
+  BookTapRepairRoute: typeof BookTapRepairRoute
   ProviderViewRoute: typeof ProviderViewRoute
   ProviderLoginRoute: typeof ProviderLoginRoute
   ProviderSignupRoute: typeof ProviderSignupRoute
+  ServicesSlugRoute: typeof ServicesSlugRoute
   ProviderIndexRoute: typeof ProviderIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiRazorpayBookingWebhookRoute: typeof ApiRazorpayBookingWebhookRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -237,6 +290,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiUpdatesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/book/$id': {
+      id: '/book/$id'
+      path: '/book/$id'
+      fullPath: '/book/$id'
+      preLoaderRoute: typeof BookIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/book/tap-repair': {
+      id: '/book/tap-repair'
+      path: '/book/tap-repair'
+      fullPath: '/book/tap-repair'
+      preLoaderRoute: typeof BookTapRepairRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/provider/': {
       id: '/provider/'
       path: '/provider'
@@ -265,11 +332,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProviderSignupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/services/$slug': {
+      id: '/services/$slug'
+      path: '/services/$slug'
+      fullPath: '/services/$slug'
+      preLoaderRoute: typeof ServicesSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/razorpay/booking-webhook': {
+      id: '/api/razorpay/booking-webhook'
+      path: '/api/razorpay/booking-webhook'
+      fullPath: '/api/razorpay/booking-webhook'
+      preLoaderRoute: typeof ApiRazorpayBookingWebhookRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -283,11 +364,15 @@ const rootRouteChildren: RootRouteChildren = {
   SignupRoute: SignupRoute,
   AdminLoginRoute: AdminLoginRoute,
   ApiUpdatesRoute: ApiUpdatesRoute,
+  BookIdRoute: BookIdRoute,
+  BookTapRepairRoute: BookTapRepairRoute,
   ProviderViewRoute: ProviderViewRoute,
   ProviderLoginRoute: ProviderLoginRoute,
   ProviderSignupRoute: ProviderSignupRoute,
+  ServicesSlugRoute: ServicesSlugRoute,
   ProviderIndexRoute: ProviderIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiRazorpayBookingWebhookRoute: ApiRazorpayBookingWebhookRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

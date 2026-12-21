@@ -107,12 +107,15 @@ function Notifications({ workspace }: { workspace: ShellProps["workspace"] }) {
         {unread > 0 && <ActionForm onAction={() => markInboxRead()}>{(busy) => <Button variant="outline" disabled={busy}>Mark all as read</Button>}</ActionForm>}
         {items.length ? <ul className="divide-y">{items.map((item) => {
           const request = provider && item.requestId ? requests.get(item.requestId) : undefined;
+          const linkClass = "block wrap-anywhere rounded-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring";
           return <li key={item.id} className="flex items-start gap-2 py-3">
             <div className="min-w-0 flex-1">
-              {item.requestId ? <SheetClose asChild>
+              {item.bookingId ? <SheetClose asChild>
+                <Link to="/book/$id" params={{ id: item.bookingId }} className={linkClass}>{item.message}</Link>
+              </SheetClose> : item.requestId ? <SheetClose asChild>
                 <Link {...(provider ? (request ? providerRequestLink(request) : { to: "/provider/$view", params: { view: "requests" } }) :
                   { to: "/dashboard", search: (current: { view?: ProviderPage }) => ({ ...current, view: "requests" as const }) })}
-                  hash={`request-${item.requestId}`} className="block wrap-anywhere rounded-sm font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                  hash={`request-${item.requestId}`} className={linkClass}>
                   {item.message}
                 </Link>
               </SheetClose> : <p className="wrap-anywhere">{item.message}</p>}

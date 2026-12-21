@@ -1,16 +1,20 @@
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowRight, BriefcaseBusiness, CalendarDays, ClipboardList, Inbox, LayoutDashboard, Star, UserRound } from "lucide-react";
+import { ArrowRight, CalendarDays, ClipboardList, Inbox, LayoutDashboard, Star, UserRound } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ProviderProfile } from "./provider-profile";
 import { StatusBadge } from "./status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { DashboardShell } from "./dashboard-shell";
 import { bookingGroup, bookingGroups, type BookingGroup, type ProviderPage } from "./provider-pages";
 import { ProviderSetup, type ProviderWorkspace } from "./provider-setup";
 import { ProviderSchedule, NeedsResponse } from "./provider-schedule";
 import { formatTime, RequestList } from "./request-list";
+import { ActionForm, formValue } from "./action-form";
+import { respondToTapRepair, sendTapRepairVisitCode, verifyTapRepairVisitCode } from "./slot-booking.functions";
 
 const pages = [
   { label: "Overview", view: "overview", icon: LayoutDashboard },
@@ -28,6 +32,12 @@ const bookingEmpty = {
 };
 const statusLabels = { pending: "Pending", approved: "Approved", rejected: "Rejected" } as const;
 
+function slotBookingGroup(offer: ProviderWorkspace["slotOffers"][number]): BookingGroup | null {
+  if (offer.cancelledAt) return "cancelled";
+  if (offer.endedAt) return "completed";
+  return offer.holdUntil ? "active" : null;
+}
+
 export function ProviderDashboard({ workspace, view = "overview", bookingStatus = "active", signOut, signOutError, emailVerificationFailed }: {
   workspace: ProviderWorkspace; view?: ProviderPage; bookingStatus?: BookingGroup; signOut: ReactNode; signOutError: boolean; emailVerificationFailed?: boolean;
 }) {
@@ -35,6 +45,7 @@ export function ProviderDashboard({ workspace, view = "overview", bookingStatus 
   const profile = workspace.profile;
   const pending = workspace.requests.filter(request => request.status === "pending");
   const bookings = workspace.requests.filter(request => bookingGroup(request) === bookingStatus);
+  const slotBookings = workspace.slotOffers.filter((offer) => slotBookingGroup(offer) === bookingStatus);
   return <DashboardShell workspace={workspace} pages={pages} view={view} signOut={signOut} signOutError={signOutError}>
 
     {view === "availability" && profile && profile.approval !== "approved" && <Alert><AlertDescription>
@@ -46,11 +57,14 @@ export function ProviderDashboard({ workspace, view = "overview", bookingStatus 
     {view === "availability" && <ProviderSchedule workspace={workspace} />}
     {view === "requests" && <RequestList provider requests={workspace.requests} slots={workspace.slots} showHeading={false} />}
     {view === "profile" && profile && <ProviderProfile workspace={workspace} profile={profile} emailVerificationFailed={emailVerificationFailed} />}
-    {view === "incoming-requests" && <RequestList provider requests={pending} slots={workspace.slots} showHeading={false}
+    {view === "incoming-requests" && <>
+      <SlotOffers offers={workspace.slotOffers.filter((offer) => !offer.holdUntil)} />
+      {(pending.length > 0 || !workspace.slotOffers.some((offer) => !offer.holdUntil)) && <RequestList provider requests={pending} slots={workspace.slots} showHeading={false}
       emptyMessage="No incoming requests need a response."
       onAccepted={async request => {
         await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "active" }, hash: `request-${request.id}` });
       }} />}
+    </>}
     {view === "bookings" && <>
       <nav aria-label="Booking status" className="flex flex-wrap gap-2">
         {bookingGroups.map(group => <Button asChild key={group} variant={group === bookingStatus ? "default" : "outline"} className="min-h-10">
@@ -59,18 +73,77 @@ export function ProviderDashboard({ workspace, view = "overview", bookingStatus 
           </Link>
         </Button>)}
       </nav>
-      <RequestList provider requests={bookings} slots={workspace.slots} showHeading={false} emptyMessage={bookingEmpty[bookingStatus]} />
+      <SlotOffers offers={slotBookings} />
+      {(bookings.length > 0 || slotBookings.length === 0) && <RequestList provider requests={bookings} slots={workspace.slots} showHeading={false} emptyMessage={bookingEmpty[bookingStatus]} />}
     </>}
     {view === "feedback" && <ProviderFeedback feedback={workspace.feedback} />}
     {view === "overview" && <ProviderOverview workspace={workspace} />}
   </DashboardShell>;
 }
 
+function SlotOffers({ offers }: { offers: ProviderWorkspace["slotOffers"] }) {
+  const navigate = useNavigate();
+  if (!offers.length) return null;
+  return <div className="grid gap-3">{offers.map((offer) => <Card key={offer.id} id={`offer-${offer.id}`}>
+    <CardHeader><CardTitle><h2>Tap repair</h2></CardTitle><p className="text-sm text-muted-foreground">{formatTime(offer.startsAt)} · PIN {offer.pin}</p></CardHeader>
+    <CardContent className="space-y-3">
+      {offer.cancelledAt ? <StatusBadge status="Cancelled" />
+        : offer.confirmedAt ? <>
+          <div className="space-y-1"><StatusBadge status={offer.endedAt ? "Completed" : offer.startedAt ? "In Progress" : "Confirmed visit"} />
+            <p className="text-sm text-muted-foreground">{offer.visitAddress}</p></div>
+          {offer.endedAt ? <p className="text-sm text-muted-foreground">Completion verified at {formatTime(offer.endedAt)}.</p>
+            : offer.paymentStatus === "paid" ? <SlotVisitActions key={offer.startedAt ? "completion" : "arrival"} offer={offer} />
+              : <p className="text-sm text-muted-foreground">Visit verification will be available when payment is verified.</p>}
+        </>
+        : offer.holdUntil ? <><p className="font-medium">Awaiting payment</p><p className="text-sm text-muted-foreground">Slot held until {formatTime(offer.holdUntil)}.</p></>
+        : <ActionForm onAction={async (form) => {
+          const decision = form.get("decision") === "accept" ? "accept" : "decline";
+          await respondToTapRepair({ data: { id: offer.id, decision } });
+          if (decision === "accept") await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "active" } });
+        }}>{(busy) => <><p className="text-sm text-muted-foreground">Respond by {formatTime(offer.responseDeadline)}.</p><div className="flex gap-2">
+          <Button name="decision" value="accept" disabled={busy}>Accept offer</Button>
+          <Button name="decision" value="decline" variant="outline" disabled={busy}>Decline</Button>
+        </div></>}</ActionForm>}
+    </CardContent>
+  </Card>)}</div>;
+}
+
+function SlotVisitActions({ offer }: { offer: ProviderWorkspace["slotOffers"][number] }) {
+  const navigate = useNavigate();
+  const stage = offer.startedAt ? "completion" : "arrival";
+  const inputId = `visit-code-${offer.id}`;
+  return <div className="grid gap-3 border-t pt-3">
+    <div>
+      <h3 className="text-sm font-semibold">{stage === "arrival" ? "Verify arrival" : "Finish service"}</h3>
+      <p className="text-sm text-muted-foreground">{stage === "arrival"
+        ? "Send the customer an arrival code when you reach the address. The code opens 30 minutes before the visit."
+        : "Once the work is done, email the customer a separate completion code and ask them to share it."}</p>
+    </div>
+    <ActionForm success={`The ${stage} code was emailed to the customer.`} onAction={async () => sendTapRepairVisitCode({ data: { id: offer.id, stage } })}>
+      {(busy) => <Button type="submit" variant={offer.codeExpiresAt ? "outline" : "default"} disabled={busy} className="min-h-11">
+        {offer.codeExpiresAt ? "Resend" : "Email"} {stage} code
+      </Button>}
+    </ActionForm>
+    {offer.codeExpiresAt && <ActionForm onAction={async (form) => {
+      await verifyTapRepairVisitCode({ data: { id: offer.id, stage, code: formValue(form, "visit-code").trim() } });
+      if (stage === "completion") await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "completed" }, hash: `offer-${offer.id}` });
+    }}>{(busy) => <div className="flex flex-wrap items-end gap-2">
+      <Field className="w-full max-w-48 gap-1.5">
+        <FieldLabel htmlFor={inputId}>{stage === "arrival" ? "Arrival code" : "Completion code"}</FieldLabel>
+        <Input id={inputId} name="visit-code" type="text" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6}
+          pattern="[0-9]{6}" required disabled={busy} className="h-11 tabular-nums" />
+      </Field>
+      <Button type="submit" disabled={busy} className="min-h-11">{stage === "arrival" ? "Verify arrival" : "Verify completion"}</Button>
+    </div>}</ActionForm>}
+  </div>;
+}
+
 function ProviderOverview({ workspace }: { workspace: ProviderWorkspace }) {
-  const active = workspace.requests.filter(request => bookingGroup(request) === "active").length;
-  const completed = workspace.requests.filter(request => bookingGroup(request) === "completed").length;
+  const active = workspace.requests.filter(request => bookingGroup(request) === "active").length + workspace.slotOffers.filter(offer => slotBookingGroup(offer) === "active").length;
+  const completed = workspace.requests.filter(request => bookingGroup(request) === "completed").length + workspace.slotOffers.filter(offer => slotBookingGroup(offer) === "completed").length;
   const profile = workspace.profile;
   return <>
+    {workspace.slotOffers.some((offer) => !offer.holdUntil) && <Button asChild variant="outline" className="w-fit"><Link to="/provider/$view" params={{ view: "incoming-requests" }}>Review Tap repair offers <ArrowRight aria-hidden="true" /></Link></Button>}
     <div className="grid gap-3 sm:grid-cols-2">
       {(["active", "completed"] as const).map(group => <Link key={group} to="/provider/$view" params={{ view: "bookings" }}
         search={{ status: group }} className="flex items-center justify-between gap-3 rounded-xl border bg-card p-4 hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2">

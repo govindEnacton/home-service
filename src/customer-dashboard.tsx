@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useHydrated, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, CalendarDays, ClipboardList, Droplet, Hammer, House, Search, Sparkles, UserRound, Wrench } from "lucide-react";
 import { StatusBadge } from "./status-badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ import { ActionForm, formValue } from "./action-form";
 import { MappedAddressInput } from "./address-map";
 import { formatTime, RequestList, requestStatusLabels } from "./request-list";
 import { submitRequest, type getWorkspace } from "./workspace.functions";
+import { slotBookingLabels } from "./slot-booking-status";
+import { Badge } from "@/components/ui/badge";
 
 export type CustomerDashboardSearch = {
   view?: "requests" | "profile";
@@ -41,19 +43,34 @@ export function CustomerDashboard({ workspace, search, profileForm, signOut, sig
   signOutError: boolean;
 }) {
   const navigate = useNavigate({ from: "/dashboard" });
+  const upcoming = workspace.slotBookings.find((booking) => booking.status === "confirmed" && booking.startsAt.getTime() >= Date.now());
   return <DashboardShell workspace={workspace} pages={pages} view={search.view} signOut={signOut} signOutError={signOutError}>
         {search.view === "requests" ? <>
           <h1 className="text-3xl font-semibold tracking-tight">My requests</h1>
-          <RequestList requests={workspace.requests} showHeading={false} onRetry={(request) => {
+          {workspace.slotBookings.length > 0 && <Card><CardHeader><CardTitle><h2>Tap repair bookings</h2></CardTitle></CardHeader><CardContent>
+            <ul className="divide-y">{workspace.slotBookings.map((booking) => <li key={booking.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              <div className="space-y-1"><div className="flex flex-wrap items-center gap-2"><p className="font-semibold">Tap repair</p><Badge variant={booking.status === "confirmed" || booking.status === "completed" ? "success" : booking.status === "cancelled" ? "negative" : "secondary"}>{slotBookingLabels[booking.status]}</Badge></div>
+                <p className="text-sm text-muted-foreground">{[formatTime(booking.startsAt), booking.provider].filter(Boolean).join(" · ")}</p>
+                {booking.paymentStatus === "refund_pending" && <p className="text-sm">Refund pending</p>}
+                {booking.paymentStatus === "refunded" && <p className="text-sm">Refunded</p>}
+              </div>
+              <Button asChild variant="outline"><Link to="/book/$id" params={{ id: booking.id }}>View booking</Link></Button>
+            </li>)}</ul>
+          </CardContent></Card>}
+          {(workspace.requests.length > 0 || workspace.slotBookings.length === 0) && <RequestList requests={workspace.requests} showHeading={false} onRetry={(request) => {
             void navigate({ search: { serviceId: request.serviceId, postalCode: request.postalCode ?? undefined, retry: request.id } });
-          }} />
+          }} />}
         </> : search.view === "profile" ? <>
           <h1 className="text-3xl font-semibold tracking-tight">Profile</h1>
           <div className="max-w-xl">{profileForm}</div>
           <Button asChild variant="outline">
             <Link to="/dashboard" search={(current) => ({ ...current, view: undefined })}>Back to overview</Link>
           </Button>
-        </> : <Overview workspace={workspace} search={search} />}
+        </> : <>
+          {upcoming && <Card><CardContent className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Upcoming Tap repair visit</h2><p className="text-sm text-muted-foreground">{formatTime(upcoming.startsAt)}</p></div>
+            <Button asChild variant="outline"><Link to="/book/$id" params={{ id: upcoming.id }}>View booking</Link></Button></CardContent></Card>}
+          <Overview workspace={workspace} search={search} />
+        </>}
   </DashboardShell>;
 }
 
@@ -62,6 +79,7 @@ function Overview({ workspace, search }: {
   search: CustomerDashboardSearch;
 }) {
   const navigate = useNavigate({ from: "/dashboard" });
+  const ready = useHydrated();
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<Booking>();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -86,6 +104,7 @@ function Overview({ workspace, search }: {
     <div>
       <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Find home services</h1>
       <p className="mt-2 text-sm text-muted-foreground sm:text-base">Choose a service to find approved providers in your area.</p>
+      <Button asChild variant="link" className="mt-1 px-0"><Link to="/" hash="services">Browse service packages <ArrowRight aria-hidden="true" /></Link></Button>
     </div>
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_17rem]">
       <section id="discovery" className="min-w-0 space-y-6" aria-labelledby="services" aria-busy={searching}>
@@ -99,7 +118,7 @@ function Overview({ workspace, search }: {
                 <FieldLabel htmlFor="search-postal">Job postal code</FieldLabel>
                 <Input key={search.postalCode} ref={postalField} id="search-postal" name="postalCode" defaultValue={search.postalCode ?? workspace.profile?.postalCode ?? ""} pattern={postalPattern} maxLength={12} placeholder="Enter postal code" required />
               </Field>
-              <Button disabled={searching}><Search aria-hidden="true" />{searching ? "Updating…" : service ? "Find providers" : "Set postal code"}</Button>
+              <Button disabled={!ready || searching}><Search aria-hidden="true" />{searching ? "Updating…" : service ? "Find providers" : "Set postal code"}</Button>
             </form>
           </CardContent>
         </Card>
@@ -111,7 +130,7 @@ function Overview({ workspace, search }: {
               const active = service?.id === item.id;
               return <Button key={item.id} type="button" variant={active ? "default" : "outline"}
                 className="h-auto min-h-22 min-w-0 flex-col items-start justify-center gap-2 px-3 py-3 text-left whitespace-normal"
-                aria-pressed={active} disabled={searching} onClick={() => void findProviders(item.id)}>
+                aria-pressed={active} disabled={!ready || searching} onClick={() => void findProviders(item.id)}>
                 <Icon className="size-5" aria-hidden="true" />
                 <span className="wrap-anywhere">{item.name}</span>
               </Button>;

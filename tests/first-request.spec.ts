@@ -349,10 +349,12 @@ test("a customer and provider book, start, and complete a visit with live update
   await incoming.getByRole("button", { name: "Mark complete" }).click();
   await expect(outgoing.getByText("Completed", { exact: true })).toBeVisible();
   const bookingStatus = provider.getByRole("navigation", { name: "Booking status" });
+  await bookingStatus.evaluate((tabs) => { tabs.dataset.tabProbe = "retained"; });
   await bookingStatus.getByRole("link", { name: "Completed", exact: true }).click();
   await expect(incoming.getByText("Completed", { exact: true })).toBeVisible();
   await bookingStatus.getByRole("link", { name: "Cancelled", exact: true }).click();
   await expect(provider.getByText("Cancelled bookings and visits that ended early will appear here.")).toBeVisible();
+  await expect(bookingStatus).toHaveAttribute("data-tab-probe", "retained");
   await provider.getByRole("link", { name: "Feedback", exact: true }).click();
   await expect(provider.getByText("No feedback yet.", { exact: false })).toBeVisible();
   const feedbackDB = postgres(process.env.TEST_DATABASE_URL!);
@@ -507,7 +509,7 @@ test("a customer and provider book, start, and complete a visit with live update
     await expect(customer.getByLabel("Profile address")).toHaveValue("12 New Default Road");
     await expect(customer.getByLabel("Default postal code")).toHaveValue(postalCode);
 
-    await provider.getByRole("link", { name: "My services" }).click();
+    await provider.getByRole("link", { name: "Profile", exact: true }).click();
     await provider.getByRole("button", { name: "Disable Plumbing" }).click();
     await expect(provider.locator("#offerings li").filter({ hasText: "Plumbing" }).getByText("Disabled", { exact: true })).toBeVisible();
     await customer.getByRole("button", { name: "Toggle navigation" }).click();
@@ -554,7 +556,7 @@ test("an open admin dashboard receives submissions and providers can resubmit re
     await provider.locator("#offerings").getByLabel("Service", { exact: true }).selectOption({ label: "Cleaning" });
     await provider.getByRole("button", { name: "Add existing service" }).click();
   };
-  await provider.getByRole("link", { name: "My services" }).click();
+  await provider.getByRole("link", { name: "Profile", exact: true }).click();
   const offering = admin.locator("#offerings li").filter({ hasText: `Cleaning · ${name}` });
   await expect(offering).toBeVisible();
   await offering.getByLabel("Reason for rejection").fill("Check the service details before resubmitting.");
@@ -654,7 +656,7 @@ test("a provider can submit multiple services and a category suggestion from a p
   await page.reload();
   await liveUpdates;
   await page.getByRole("button", { name: "Toggle navigation" }).click();
-  await page.getByRole("link", { name: "My services" }).click();
+  await page.getByRole("link", { name: "Profile", exact: true }).click();
   await expect(page.locator("#offerings li")).toHaveCount(2);
   await expect(page.locator("#categories").getByText(suggestion)).toBeVisible();
   const admin = await browser.newPage();

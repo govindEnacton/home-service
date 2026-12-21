@@ -1,0 +1,2 @@
+ALTER TABLE "customer_profile" ALTER COLUMN "address" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "customer_profile" ADD CONSTRAINT "customer_profile_location_required" CHECK ("customer_profile"."address" is not null or "customer_profile"."postal_code" is not null);

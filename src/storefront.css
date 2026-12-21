@@ -1,0 +1,240 @@
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("/fonts/plus-jakarta-sans.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+.storefront {
+  font-family: "Plus Jakarta Sans", "Avenir Next", system-ui, sans-serif;
+}
+
+.booking-checkpoints {
+  --checkpoint-accent: #65528f;
+  --checkpoint-wash: #f0eaf9;
+  --checkpoint-track: #e3dcec;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  text-align: center;
+  font-size: clamp(.6875rem, 2.6vw, .8125rem);
+  font-weight: 650;
+}
+
+.dark .booking-checkpoints {
+  --checkpoint-accent: #c7b4f0;
+  --checkpoint-wash: #302642;
+  --checkpoint-track: #51465f;
+}
+
+.booking-checkpoints li {
+  display: grid;
+  position: relative;
+  justify-items: center;
+  align-content: start;
+  gap: .5rem;
+  color: var(--muted-foreground);
+}
+
+.booking-checkpoints li:not(:last-child)::after {
+  position: absolute;
+  inset: 13px -50% auto 50%;
+  height: 2px;
+  background: var(--checkpoint-track);
+  content: "";
+}
+
+.booking-checkpoints li[data-state="done"]::after { background: var(--checkpoint-accent); }
+.booking-checkpoints li:not([data-state="pending"]) { color: var(--foreground); }
+
+.booking-checkpoint {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--checkpoint-track);
+  border-radius: 50%;
+  background: var(--card);
+}
+
+.booking-checkpoints [data-state="current"] .booking-checkpoint {
+  border-color: var(--checkpoint-accent);
+  background: var(--checkpoint-wash);
+  color: var(--checkpoint-accent);
+}
+
+.booking-checkpoints [data-state="done"] .booking-checkpoint {
+  border-color: var(--checkpoint-accent);
+  background: var(--checkpoint-accent);
+  color: var(--card);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .booking-checkpoint, .booking-checkpoints li::after { transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease; }
+}
+
+.storefront-wrap {
+  width: min(100% - clamp(2rem, 7vw, 7rem), 75rem);
+  margin-inline: auto;
+}
+
+.storefront :is(a, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.storefront-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  font-weight: 750;
+  letter-spacing: -.035em;
+  white-space: nowrap;
+}
+
+.storefront-mark {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  place-items: center;
+  border-radius: .625rem;
+  background: #171717;
+  color: #fff;
+}
+
+.storefront-mark svg { width: 1.05rem; height: 1.05rem; }
+
+.storefront-header-inner {
+  display: grid;
+  grid-template-columns: auto minmax(12rem, 30rem) auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(.75rem, 3vw, 3rem);
+  min-height: 4.25rem;
+}
+
+.storefront-search { position: relative; min-width: 0; }
+.storefront-header-actions { justify-self: end; }
+.storefront-scroll-target { scroll-margin-top: 5.5rem; }
+
+.storefront-featured {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 1rem;
+}
+
+.storefront-feature {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  align-items: end;
+  min-width: 0;
+  min-height: clamp(11.5rem, 18vw, 15rem);
+  overflow: hidden;
+  padding: clamp(.9rem, 2vw, 1.4rem);
+  border-radius: 1rem;
+  background: #f1ebfa;
+  color: #261b35;
+}
+
+.storefront-feature > img,
+.storefront-feature::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+}
+
+.storefront-feature > img { object-fit: cover; object-position: 83% center; inset-inline-start: 20%; }
+
+.storefront-feature::after {
+  content: "";
+  background: linear-gradient(90deg, #f1ebfa 5%, #f1ebfa 26%, #f1ebfaeb 44%, #f1ebfa00 74%);
+}
+
+.storefront-feature:focus-visible { outline-color: #171717; }
+.storefront-feature:hover .storefront-feature-link,
+.storefront-feature:focus-visible .storefront-feature-link { background: #ededeb; }
+
+.storefront-feature-copy { display: grid; gap: .4rem; max-width: 13rem; }
+
+.storefront-feature-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: .7rem;
+  margin-top: .35rem;
+  padding: .5rem .7rem;
+  border-radius: .5rem;
+  background: #fff;
+  color: #141414;
+  font-size: .8125rem;
+  line-height: 1.25;
+  font-weight: 650;
+  transition: background-color 170ms ease;
+}
+
+.storefront-heading {
+  font-size: clamp(1.85rem, 3.6vw, 2.8rem);
+  font-weight: 620;
+  letter-spacing: -.039em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.storefront-shelf {
+  display: grid;
+  align-items: start;
+  gap: 1rem;
+  padding-top: 1.3rem;
+  border-top: 1px solid #ece8f2;
+}
+
+.storefront-category-title {
+  font-size: clamp(1.6rem, 3vw, 2.4rem);
+}
+
+.storefront-package { border-color: #ede8f3; transition: border-color 170ms ease; }
+.storefront-package:focus-within, .storefront-package:hover { border-color: #aa9ac4; }
+
+.storefront-arrow { transition: transform 170ms ease; }
+.storefront :is(a:hover, a:focus-visible) .storefront-arrow { transform: translateX(3px); }
+
+.storefront-footer-links { display: grid; align-content: start; justify-items: start; gap: .7rem; font-size: .875rem; }
+.storefront-footer-links h2 { color: #bbb; margin-bottom: .1rem; }
+.storefront :is(nav a, footer a):hover { text-decoration: underline; text-underline-offset: .2em; }
+
+@media (max-width: 767px) {
+  .storefront-scroll-target { scroll-margin-top: 8.75rem; }
+  .storefront-header-inner {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .25rem .5rem;
+    padding-block: .5rem .65rem;
+  }
+  .storefront-search { grid-area: 2 / 1 / auto / -1; }
+  .storefront-header-actions { grid-area: 1 / 2; }
+  .storefront-shelf { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+}
+
+@media (max-width: 639px) {
+  .storefront-featured {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: min(76%, 22rem);
+    gap: .65rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding: .25rem;
+    margin: -.25rem;
+  }
+  .storefront-feature { scroll-snap-align: start; min-height: 10.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .storefront-feature-link, .storefront-arrow { transition: none; }
+  .storefront :is(a:hover, a:focus-visible) .storefront-arrow { transform: none; }
+}

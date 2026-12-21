@@ -24,7 +24,7 @@ export const customerProfile = pgTable(
   {
     userId: uuid("user_id").primaryKey(),
     role: userRole("role").default("customer").notNull(),
-    address: text("address").notNull(),
+    address: text("address"),
     postalCode: text("postal_code"),
   },
   (table) => [
@@ -35,6 +35,7 @@ export const customerProfile = pgTable(
     }).onDelete("cascade"),
     check("customer_profile_customer_role", sql`${table.role} = 'customer'`),
     check("customer_profile_address_required", sql`btrim(${table.address}) <> ''`),
+    check("customer_profile_location_required", sql`${table.address} is not null or ${table.postalCode} is not null`),
   ],
 );
 
@@ -101,6 +102,14 @@ export const service = pgTable("service", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull().unique(),
 });
+
+export const servicePackage = pgTable("service_package", {
+  slug: text("slug").primaryKey(),
+  serviceId: uuid("service_id").notNull().references(() => service.id),
+  name: text("name").notNull(),
+  description: text("description").notNull(),
+  minutes: integer("minutes").notNull(),
+}, (table) => [index().on(table.serviceId), check("service_package_positive_minutes", sql`${table.minutes} > 0`)]);
 
 export const providerService = pgTable(
   "provider_service",
@@ -304,6 +313,41 @@ export const notification = pgTable("notification", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   readAt: timestamp("read_at", { withTimezone: true }),
 }, (table) => [index().on(table.recipientId, table.createdAt, table.id)]);
+
+export const slotBooking = pgTable("slot_booking", {
+  id: uuid("id").primaryKey(),
+  customerId: uuid("customer_id").notNull().references(() => customerProfile.userId),
+  serviceId: uuid("service_id").notNull().references(() => service.id),
+  postalCode: text("postal_code").notNull(),
+  address: text("address").notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  responseDeadline: timestamp("response_deadline", { withTimezone: true }).notNull(),
+  requestId: uuid("request_id").unique().references(() => serviceRequest.id),
+  expiredAt: timestamp("expired_at", { withTimezone: true }),
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+}, (table) => [
+  index().on(table.customerId),
+  index().on(table.responseDeadline).where(sql`${table.requestId} is null and ${table.expiredAt} is null and ${table.cancelledAt} is null`),
+]);
+
+export const slotBookingOffer = pgTable("slot_booking_offer", {
+  bookingId: uuid("booking_id").notNull().references(() => slotBooking.id),
+  providerId: uuid("provider_id").notNull().references(() => serviceProvider.userId),
+  declinedAt: timestamp("declined_at", { withTimezone: true }),
+}, (table) => [primaryKey({ columns: [table.bookingId, table.providerId] }), index().on(table.providerId)]);
+
+export const bookingPaymentStatus = pgEnum("booking_payment_status", ["creating", "pending", "paid", "refund_pending", "refunded", "review"]);
+
+export const bookingPayment = pgTable("booking_payment", {
+  bookingId: uuid("booking_id").primaryKey().references(() => slotBooking.id),
+  amount: integer("amount").notNull(),
+  status: bookingPaymentStatus("status").default("creating").notNull(),
+  orderId: text("order_id").unique(),
+  paymentId: text("payment_id").unique(),
+  refundId: text("refund_id").unique(),
+  nextCheckAt: timestamp("next_check_at", { withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index().on(table.status, table.nextCheckAt), check("booking_payment_positive_amount", sql`${table.amount} > 0`)]);
 
 export const categorySuggestion = pgTable("category_suggestion", {
   id: uuid("id").primaryKey().defaultRandom(),
