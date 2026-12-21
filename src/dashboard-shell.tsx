@@ -11,7 +11,7 @@ import { providerRequestLink, type ProviderPage } from "./provider-pages";
 import { formatTime } from "./request-list";
 import { markInboxRead, type getWorkspace } from "./workspace.functions";
 
-type Page = { label: string; view?: ProviderPage; hash?: string; icon: LucideIcon };
+type Page = { label: string; view?: ProviderPage; hash?: string; icon: LucideIcon; count?: number };
 type ShellProps = {
   workspace: Extract<Awaited<ReturnType<typeof getWorkspace>>, { role: "customer" | "provider" }>;
   pages: readonly Page[];
@@ -35,14 +35,17 @@ function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: st
       <SidebarGroup>
         <nav aria-label={role === "provider" ? "Provider navigation" : "Customer navigation"}>
           <SidebarMenu>
-            {pages.map(({ label, view: page, hash, icon: Icon }) => {
+            {pages.map(({ label, view: page, hash, icon: Icon, count }) => {
               const active = view === page && (page !== "profile" || Boolean(hash) === (hydrated && onServices));
               return <SidebarMenuItem key={label}>
                 <SidebarMenuButton asChild isActive={active} className="min-h-10">
                   <Link {...(role === "provider" ? { to: "/provider/$view", params: { view: page ?? "overview" } } :
                     { to: "/dashboard", search: (search: { view?: ProviderPage }) => ({ ...search, view: page }) })}
-                    hash={hash} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
+                    hash={hash} aria-current={active ? "page" : undefined} aria-label={count ? label : undefined}
+                    aria-describedby={count ? "incoming-request-count" : undefined} onClick={() => setOpenMobile(false)}>
                     <Icon aria-hidden="true" /><span>{label}</span>
+                    {!!count && <Badge variant="secondary" className="ml-auto min-w-5 px-1.5 tabular-nums" aria-hidden="true">{count}</Badge>}
+                    {!!count && <span id="incoming-request-count" className="sr-only" aria-live="polite">{count} awaiting response</span>}
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>;
@@ -65,12 +68,20 @@ function Navigation({ view, name, role, pages }: { view?: ProviderPage; name: st
 
 export function DashboardShell({ workspace, pages, view, signOut, signOutError, children }: ShellProps) {
   const provider = workspace.role === "provider";
+  const incomingCount = provider ? pages.find((page) => page.view === "incoming-requests")?.count : undefined;
   return <SidebarProvider style={provider ? { "--sidebar-width": "13.875rem" } as CSSProperties : undefined}>
     <Navigation name={workspace.viewer.name || "Customer account"} role={workspace.role} pages={pages} view={view} />
     <SidebarInset className="min-w-0 bg-background">
       <header className="sticky top-0 z-20 flex min-h-15 items-center justify-between gap-2 border-b bg-card px-4 sm:px-6">
         <div className="flex items-center gap-2">
-          <SidebarTrigger className={provider ? "size-10 md:hidden" : "size-10"} aria-label="Toggle navigation" />
+          <div className="relative">
+            <SidebarTrigger className={provider ? "size-10 md:hidden" : "size-10"} aria-label="Toggle navigation"
+              aria-describedby={incomingCount ? "mobile-incoming-requests" : undefined} />
+            {!!incomingCount &&
+              <Badge id="mobile-incoming-requests" variant="secondary" className="pointer-events-none absolute -top-1 -right-1 min-w-5 px-1.5 tabular-nums md:hidden">
+                {incomingCount}<span className="sr-only"> incoming requests</span>
+              </Badge>}
+          </div>
           <span className="text-sm font-medium">{provider ? "Provider dashboard" : "Dashboard"}</span>
         </div>
         <div className="flex items-center gap-2">

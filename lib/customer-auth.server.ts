@@ -78,7 +78,7 @@ export async function sendBookingVisitCode(email: string, stage: "arrival" | "co
   const instruction = stage === "arrival"
     ? "Share this code only with your assigned provider once they arrive."
     : "Share this code only with your assigned provider once you’re satisfied the work is complete.";
-  const expiry = `This Tap repair ${stage} code expires in ${minutes} minutes.`;
+  const expiry = `This ${stage} code expires in ${minutes} minutes.`;
   await transport.sendMail({
     from,
     to: email,

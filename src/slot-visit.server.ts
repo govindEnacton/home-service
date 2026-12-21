@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { bookingPayment, serviceRequest, slotBooking, user, visit } from "@/db/schema";
+import { bookingPayment, servicePackage, serviceRequest, slotBooking, user, visit } from "@/db/schema";
 import { sendBookingVisitCode } from "@/lib/customer-auth.server";
 import { notify, type Transaction } from "./workflow.server";
 
@@ -16,11 +16,12 @@ async function lockVisit(transaction: Transaction, providerId: string, id: strin
   const [booking] = await transaction.select().from(slotBooking)
     .where(and(eq(slotBooking.id, id), isNull(slotBooking.cancelledAt))).for("update");
   if (!booking?.requestId) throw new Error("This visit is unavailable.");
-  const [active] = await transaction.select({ visit, email: user.email, emailVerified: user.emailVerified })
+  const [active] = await transaction.select({ visit, email: user.email, emailVerified: user.emailVerified, packageName: servicePackage.name })
     .from(visit)
     .innerJoin(serviceRequest, eq(serviceRequest.id, visit.requestId))
     .innerJoin(user, eq(user.id, serviceRequest.customerId))
     .innerJoin(bookingPayment, eq(bookingPayment.bookingId, id))
+    .innerJoin(servicePackage, eq(servicePackage.slug, booking.packageSlug))
     .where(and(eq(visit.requestId, booking.requestId), eq(visit.providerId, providerId),
       isNotNull(visit.confirmedAt), isNull(visit.releasedAt), isNull(visit.endedAt),
       eq(bookingPayment.status, "paid"), eq(serviceRequest.status, stage === "arrival" ? "accepted" : "in_progress")))
@@ -66,7 +67,7 @@ export async function issueSlotVisitCode(providerId: string, id: string, stage: 
   await db.transaction(async (transaction) => {
     const [current] = await transaction.select({ id: visit.id }).from(visit).where(sameCode).for("update");
     if (!current) throw new Error("The visit changed while sending the code.");
-    await notify(transaction, issue.customerId, `Check your email for your Tap repair ${stage} code.`, issue.visit.requestId);
+    await notify(transaction, issue.customerId, `Check your email for your ${issue.packageName} ${stage} code.`, issue.visit.requestId);
   });
 }
 
@@ -86,9 +87,9 @@ export async function verifySlotVisitCode(providerId: string, id: string, stage:
     }).where(eq(visit.id, active.visit.id));
     await transaction.update(serviceRequest).set({ status: stage === "arrival" ? "in_progress" : "completed" })
       .where(eq(serviceRequest.id, requestId));
-    await notify(transaction, active.customerId, stage === "arrival" ? "Your provider’s arrival was verified. Tap repair has started."
-      : "Your Tap repair visit is complete.", requestId);
-    if (stage === "completion") await notify(transaction, providerId, "Tap repair was marked complete in your schedule.");
+    await notify(transaction, active.customerId, stage === "arrival" ? `Your provider’s arrival was verified. ${active.packageName} has started.`
+      : `Your ${active.packageName} visit is complete.`, requestId);
+    if (stage === "completion") await notify(transaction, providerId, `${active.packageName} was marked complete in your schedule.`);
   });
   if (error) throw new Error(error);
 }

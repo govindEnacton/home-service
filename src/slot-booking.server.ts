@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import { db } from "@/db";
-import { bookingPayment, customerProfile, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, serviceProvider, serviceRequest, slotBooking, slotBookingOffer, user, visit } from "@/db/schema";
+import { bookingPayment, customerProfile, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, servicePackage, serviceProvider, serviceRequest, slotBooking, slotBookingOffer, user, visit } from "@/db/schema";
 import { pilotPins } from "./storefront-catalog";
 import { nonRefundableBooking, type SlotBookingStatus } from "./slot-booking-status";
 import type { BookingGroup } from "./provider-pages";
@@ -11,7 +11,7 @@ const searchMs = 5 * 60_000;
 const checkoutMs = 10 * 60_000;
 const windowMs = 14 * 24 * 60 * 60_000;
 
-function openings(database: Pick<typeof db, "select">, serviceId: string, pin: string, now: Date, startsAt?: Date, providerId?: string) {
+function openings(database: Pick<typeof db, "select">, serviceId: string, minutes: number, pin: string, now: Date, startsAt?: Date, providerId?: string) {
   return database.select({ providerId: providerAvailability.providerId, startsAt: providerAvailability.startsAt, endsAt: providerAvailability.endsAt })
     .from(providerAvailability)
     .innerJoin(serviceProvider, eq(serviceProvider.userId, providerAvailability.providerId))
@@ -23,7 +23,7 @@ function openings(database: Pick<typeof db, "select">, serviceId: string, pin: s
       eq(providerAvailability.status, "available"),
       gt(providerAvailability.startsAt, new Date(now.getTime() + (providerId ? 0 : searchMs + checkoutMs))),
       lte(providerAvailability.startsAt, new Date(now.getTime() + windowMs)),
-      sql`${providerAvailability.endsAt} >= ${providerAvailability.startsAt} + interval '45 minutes'`,
+      sql`${providerAvailability.endsAt} >= ${providerAvailability.startsAt} + make_interval(mins => ${minutes})`,
       startsAt ? eq(providerAvailability.startsAt, startsAt) : undefined,
       providerId ? eq(providerAvailability.providerId, providerId) : undefined,
       sql`not exists (select 1 from visit v where v.provider_id = ${providerAvailability.providerId} and v.starts_at = ${providerAvailability.startsAt}
@@ -31,16 +31,15 @@ function openings(database: Pick<typeof db, "select">, serviceId: string, pin: s
     ));
 }
 
-export async function findTapRepairSlots(pin: string) {
+export async function findPackageSlots(packageInfo: { serviceId: string; minutes: number }, pin: string, limit?: number) {
   if (!pilotPins.includes(pin)) return [];
-  const [plumbing] = await db.select({ id: service.id }).from(service).where(eq(service.name, "Plumbing"));
-  if (!plumbing) return [];
-  const eligible = openings(db, plumbing.id, pin, new Date()).as("eligible_slots");
-  return db.selectDistinct({ startsAt: eligible.startsAt }).from(eligible).orderBy(asc(eligible.startsAt)).limit(42);
+  const eligible = openings(db, packageInfo.serviceId, packageInfo.minutes, pin, new Date()).as("eligible_slots");
+  const slots = db.selectDistinct({ startsAt: eligible.startsAt }).from(eligible).orderBy(asc(eligible.startsAt));
+  return limit ? slots.limit(limit) : slots;
 }
 
-export async function createTapRepairBooking(customerId: string, input: {
-  id: string; pin: string; startsAt: string; name: string; phone: string; address: string;
+export async function createPackageBooking(customerId: string, input: {
+  id: string; slug: string; pin: string; startsAt: string; name: string; phone: string; address: string;
 }) {
   if (!pilotPins.includes(input.pin)) throw new Error("Choose a PIN in the Surat pilot area.");
   const startsAt = new Date(input.startsAt);
@@ -49,28 +48,31 @@ export async function createTapRepairBooking(customerId: string, input: {
     const [previous] = await transaction.select({ id: slotBooking.id }).from(slotBooking)
       .where(and(eq(slotBooking.id, input.id), eq(slotBooking.customerId, customerId)));
     if (previous) return previous;
-    const [plumbing] = await transaction.select({ id: service.id }).from(service).where(eq(service.name, "Plumbing"));
+    const [selected] = await transaction.select().from(servicePackage).where(eq(servicePackage.slug, input.slug));
+    if (!selected?.testAmount) throw new Error("Booking is unavailable for this service.");
     const now = new Date();
-    const candidates = plumbing ? await openings(transaction, plumbing.id, input.pin, now, startsAt)
-      .orderBy(asc(providerAvailability.providerId)).limit(3) : [];
-    if (!plumbing || !candidates.length) throw new Error("That time is no longer available. Choose another slot.");
+    const candidates = await openings(transaction, selected.serviceId, selected.minutes, input.pin, now, startsAt)
+      .orderBy(asc(providerAvailability.providerId)).limit(3);
+    if (!candidates.length) throw new Error("That time is no longer available. Choose another slot.");
 
     await transaction.update(user).set({ name: input.name, phone: input.phone }).where(eq(user.id, customerId));
     await transaction.insert(customerProfile).values({ userId: customerId, address: input.address, postalCode: input.pin })
       .onConflictDoUpdate({ target: customerProfile.userId, set: { address: input.address, postalCode: input.pin } });
     await transaction.insert(slotBooking).values({
-      id: input.id, customerId, serviceId: plumbing.id, address: input.address, postalCode: input.pin, startsAt,
+      id: input.id, customerId, serviceId: selected.serviceId, packageSlug: selected.slug,
+      quotedAmount: selected.testAmount, durationMinutes: selected.minutes, address: input.address, postalCode: input.pin, startsAt,
       responseDeadline: new Date(now.getTime() + searchMs),
     });
     await transaction.insert(slotBookingOffer).values(candidates.map(({ providerId }) => ({ bookingId: input.id, providerId })));
-    for (const { providerId } of candidates) await notify(transaction, providerId, "A Tap repair offer is waiting in Incoming requests.");
+    for (const { providerId } of candidates) await notify(transaction, providerId, `New ${selected.name} offer in Incoming requests.`);
     return { id: input.id };
   });
 }
 
 function customerSlotBookings(customerId: string, id?: string) {
   return db.select({
-    id: slotBooking.id, startsAt: slotBooking.startsAt, postalCode: slotBooking.postalCode,
+    id: slotBooking.id, startsAt: slotBooking.startsAt, postalCode: slotBooking.postalCode, packageSlug: slotBooking.packageSlug,
+    packageName: sql<string>`${servicePackage.name}`.as("package_name"), quotedAmount: slotBooking.quotedAmount,
     status: sql<SlotBookingStatus>`case
       when ${slotBooking.cancelledAt} is not null then 'cancelled'
       when ${visit.confirmedAt} is not null and ${visit.releasedAt} is null then
@@ -87,6 +89,7 @@ function customerSlotBookings(customerId: string, id?: string) {
     paymentStatus: bookingPayment.status, paymentAmount: bookingPayment.amount,
     feedback: { rating: serviceFeedback.rating, comment: serviceFeedback.comment },
   }).from(slotBooking)
+    .innerJoin(servicePackage, eq(servicePackage.slug, slotBooking.packageSlug))
     .leftJoin(serviceRequest, eq(serviceRequest.id, slotBooking.requestId))
     .leftJoin(visit, eq(visit.requestId, slotBooking.requestId))
     .leftJoin(user, eq(user.id, serviceRequest.providerId))
@@ -110,7 +113,7 @@ const bookingStatuses: Record<BookingGroup, string[]> = {
 export async function listCustomerBookings(customerId: string, group: BookingGroup, page: number) {
   const slots = customerSlotBookings(customerId).as("customer_slots");
   const current = db.select({ id: slots.id, startsAt: sql<Date | null>`${slots.startsAt}`.mapWith((value): Date | null => new Date(String(value))).as("visit_start"),
-    provider: slots.provider, title: sql<string>`'Tap repair'`.as("booking_title"), status: sql<string>`${slots.status}`.as("status"),
+    provider: slots.provider, title: sql<string>`${slots.packageName}`.as("booking_title"), status: sql<string>`${slots.status}`.as("status"),
     payment: sql<typeof bookingPayment.$inferSelect.status | null>`${slots.paymentStatus}`.as("payment_status"),
     createdAt: sql<Date>`${slots.responseDeadline}`.as("booking_date"), pilot: sql<boolean>`true`.as("pilot") }).from(slots);
   const legacy = db.select({ id: serviceRequest.id, startsAt: visit.startsAt, provider: user.name, title: service.name,
@@ -133,22 +136,32 @@ export async function leaveSlotBookingFeedback(customerId: string, { id, rating,
     if (!booking) throw new Error("Feedback is available after the visit is complete.");
     const [saved] = await transaction.insert(serviceFeedback).values({ requestId: booking.requestId, customerId, rating, comment: comment || null })
       .onConflictDoNothing().returning({ requestId: serviceFeedback.requestId });
-    if (saved) await notify(transaction, booking.providerId, "You received new feedback for a Tap repair visit.");
+    if (saved) await notify(transaction, booking.providerId, "You received new service feedback.");
   });
+}
+
+const incomingOffer = and(isNull(slotBooking.requestId), isNull(slotBooking.cancelledAt), isNull(slotBooking.expiredAt), gt(slotBooking.responseDeadline, sql`now()`));
+const openOffersFor = (providerId: string) => and(eq(slotBookingOffer.providerId, providerId), isNull(slotBookingOffer.declinedAt));
+
+export function listIncomingOfferDeadlines(providerId: string) {
+  return db.select({ deadline: slotBooking.responseDeadline }).from(slotBookingOffer)
+    .innerJoin(slotBooking, eq(slotBookingOffer.bookingId, slotBooking.id))
+    .where(and(openOffersFor(providerId), incomingOffer));
 }
 
 export function listProviderSlotOffers(providerId: string) {
   return db.select({ id: slotBooking.id, pin: slotBooking.postalCode, startsAt: slotBooking.startsAt,
-    endsAt: visit.endsAt,
+    endsAt: visit.endsAt, packageName: servicePackage.name,
     responseDeadline: slotBooking.responseDeadline, holdUntil: visit.holdUntil, confirmedAt: visit.confirmedAt, cancelledAt: slotBooking.cancelledAt,
     startedAt: visit.startedAt, endedAt: visit.endedAt, paymentStatus: bookingPayment.status,
     codeExpiresAt: sql<Date | null>`case when ${visit.codeNonce} is not null then ${visit.codeExpiresAt} end`.mapWith(visit.codeExpiresAt),
     visitAddress: sql<string | null>`case when ${visit.confirmedAt} is not null and ${slotBooking.cancelledAt} is null then ${slotBooking.address} end` })
     .from(slotBookingOffer).innerJoin(slotBooking, eq(slotBookingOffer.bookingId, slotBooking.id))
+    .innerJoin(servicePackage, eq(servicePackage.slug, slotBooking.packageSlug))
     .leftJoin(visit, eq(visit.requestId, slotBooking.requestId))
     .leftJoin(bookingPayment, eq(bookingPayment.bookingId, slotBooking.id))
-    .where(and(eq(slotBookingOffer.providerId, providerId), isNull(slotBookingOffer.declinedAt), or(
-      and(isNull(slotBooking.requestId), isNull(slotBooking.cancelledAt), isNull(slotBooking.expiredAt), gt(slotBooking.responseDeadline, sql`now()`)),
+    .where(and(openOffersFor(providerId), or(
+      incomingOffer,
       and(eq(visit.providerId, providerId), or(isNotNull(slotBooking.cancelledAt),
         and(isNull(visit.releasedAt), or(isNotNull(visit.confirmedAt), gt(visit.holdUntil, sql`now()`))))),
     )))
@@ -178,26 +191,27 @@ export async function respondToSlotOffer(providerId: string, id: string, decisio
         .where(and(eq(slotBookingOffer.bookingId, id), isNull(slotBookingOffer.declinedAt))).limit(1);
       if (!remaining) {
         await transaction.update(slotBooking).set({ expiredAt: now }).where(eq(slotBooking.id, id));
-        await notify(transaction, booking.customerId, "No provider accepted the Tap repair slot. Choose another time.");
+        await notify(transaction, booking.customerId, "No provider accepted your requested slot. Choose another time.");
       }
       return;
     }
 
-    const [slot] = await openings(transaction, booking.serviceId, booking.postalCode, now, booking.startsAt, providerId)
+    const [slot] = await openings(transaction, booking.serviceId, booking.durationMinutes, booking.postalCode, now, booking.startsAt, providerId)
       .for("share", { of: [serviceProvider, providerService, providerServiceArea] });
     if (!slot) throw new Error("This time is no longer free on your calendar.");
+    const [selected] = await transaction.select({ name: servicePackage.name }).from(servicePackage).where(eq(servicePackage.slug, booking.packageSlug));
     const [request] = await transaction.insert(serviceRequest).values({
       customerId: booking.customerId, providerId, serviceId: booking.serviceId, address: booking.address, postalCode: booking.postalCode,
-      description: "Tap repair", responseDeadline: booking.responseDeadline,
+      description: selected.name, responseDeadline: booking.responseDeadline,
     }).returning({ id: serviceRequest.id, providerId: serviceRequest.providerId });
-    await reserveSlot(transaction, request, booking.startsAt.toISOString(), checkoutMs);
+    await reserveSlot(transaction, request, booking.startsAt.toISOString(), checkoutMs, booking.durationMinutes);
     if (booking.responseDeadline <= new Date()) throw new Error("This offer expired while you were accepting it.");
     await transaction.update(serviceRequest).set({ status: "accepted" }).where(eq(serviceRequest.id, request.id));
     await transaction.update(slotBooking).set({ requestId: request.id }).where(eq(slotBooking.id, id));
-    await notify(transaction, booking.customerId, "A provider accepted your Tap repair request. Your slot is held.");
+    await notify(transaction, booking.customerId, `A provider accepted your ${selected.name} request. Your slot is held.`);
     const others = await transaction.select({ providerId: slotBookingOffer.providerId }).from(slotBookingOffer)
       .where(and(eq(slotBookingOffer.bookingId, id), isNull(slotBookingOffer.declinedAt), ne(slotBookingOffer.providerId, providerId)));
-    for (const other of others) await notify(transaction, other.providerId, "Another provider accepted the Tap repair offer.");
+    for (const other of others) await notify(transaction, other.providerId, `Another provider accepted the ${selected.name} offer.`);
   });
 }
 
@@ -217,12 +231,12 @@ export async function cancelSlotBooking(customerId: string, id: string) {
       if (!released) throw new Error("This booking can no longer be cancelled here.");
       await transaction.update(serviceRequest).set({ status: "cancelled", closedBy: customerId, closeReason: "Cancelled by the customer before payment" })
         .where(eq(serviceRequest.id, booking.requestId));
-      await notify(transaction, released.providerId, "The customer cancelled the Tap repair booking.");
+      await notify(transaction, released.providerId, "The customer cancelled the booking.");
     } else {
       if (booking.expiredAt || booking.responseDeadline <= now) throw new Error("This offer already expired.");
       const offers = await transaction.select({ providerId: slotBookingOffer.providerId }).from(slotBookingOffer)
         .where(and(eq(slotBookingOffer.bookingId, id), isNull(slotBookingOffer.declinedAt)));
-      for (const offer of offers) await notify(transaction, offer.providerId, "The customer withdrew the Tap repair offer.");
+      for (const offer of offers) await notify(transaction, offer.providerId, "The customer withdrew the booking offer.");
     }
     await transaction.update(slotBooking).set({ cancelledAt: now }).where(eq(slotBooking.id, id));
   });

@@ -15,12 +15,13 @@ const googleErrors: Record<string, string> = {
   google_email_unverified: "Choose a Google account with a verified email, or continue with email.",
 };
 
-export function CustomerSignIn({ emailAvailable, google, error, storefront, tapRepair, destination = "/" }: {
-  emailAvailable: boolean; google: boolean; error?: string; storefront?: StorefrontSearch; tapRepair?: { slot?: string; pin?: string };
+export function CustomerSignIn({ emailAvailable, google, error, storefront, booking, destination = "/" }: {
+  emailAvailable: boolean; google: boolean; error?: string; storefront?: StorefrontSearch; booking?: { slug: string; slot?: string; pin?: string };
   destination?: "/" | "/bookings" | "/profile";
 }) {
   const navigate = useNavigate();
   const router = useRouter();
+  const bookingDestination = booking ? { to: "/book/service/$slug" as const, params: { slug: booking.slug }, search: { slot: booking.slot, pin: booking.pin } } : undefined;
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [ready, setReady] = useState(false);
@@ -84,7 +85,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, tapR
         if (result.error.status === 429) throw new Error("Too many attempts. Wait a minute and try again.");
         throw new Error(expired ? "Request a new code to continue." : "The code didn’t match. Check your email and try again.");
       }
-      if (tapRepair) await navigate({ to: "/book/tap-repair", search: tapRepair, replace: true });
+      if (bookingDestination) await navigate({ ...bookingDestination, replace: true });
       else if (storefront) await navigate({ to: "/", search: storefront, replace: true });
       else await navigate({ to: destination, search: {}, replace: true });
     } catch (cause) {
@@ -109,9 +110,9 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, tapR
           try {
             const result = await authClient.signIn.social({
               provider: "google",
-              callbackURL: tapRepair ? router.buildLocation({ to: "/book/tap-repair", search: tapRepair }).href
+              callbackURL: bookingDestination ? router.buildLocation(bookingDestination).href
                 : storefront ? router.buildLocation({ to: "/", search: storefront }).href : destination,
-              errorCallbackURL: tapRepair ? router.buildLocation({ to: "/login", search: { next: "tap-repair", ...tapRepair } }).href
+              errorCallbackURL: booking ? router.buildLocation({ to: "/login", search: { next: "booking", package: booking.slug, slot: booking.slot, pin: booking.pin } }).href
                 : storefront ? router.buildLocation({ to: "/login", search: { next: "storefront", ...storefront } }).href : "/login",
             });
             if (result.error) throw new Error();

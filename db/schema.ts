@@ -109,7 +109,9 @@ export const servicePackage = pgTable("service_package", {
   name: text("name").notNull(),
   description: text("description").notNull(),
   minutes: integer("minutes").notNull(),
-}, (table) => [index().on(table.serviceId), check("service_package_positive_minutes", sql`${table.minutes} > 0`)]);
+  testAmount: integer("test_amount"),
+}, (table) => [index().on(table.serviceId), check("service_package_positive_minutes", sql`${table.minutes} > 0`),
+  check("service_package_positive_test_amount", sql`${table.testAmount} > 0`)]);
 
 export const providerService = pgTable(
   "provider_service",
@@ -318,6 +320,9 @@ export const slotBooking = pgTable("slot_booking", {
   id: uuid("id").primaryKey(),
   customerId: uuid("customer_id").notNull().references(() => customerProfile.userId),
   serviceId: uuid("service_id").notNull().references(() => service.id),
+  packageSlug: text("package_slug").notNull().references(() => servicePackage.slug),
+  quotedAmount: integer("quoted_amount").notNull(),
+  durationMinutes: integer("duration_minutes").notNull(),
   postalCode: text("postal_code").notNull(),
   address: text("address").notNull(),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -327,6 +332,7 @@ export const slotBooking = pgTable("slot_booking", {
   cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
 }, (table) => [
   index().on(table.customerId),
+  check("slot_booking_positive_quote", sql`${table.quotedAmount} > 0 and ${table.durationMinutes} > 0`),
   index().on(table.responseDeadline).where(sql`${table.requestId} is null and ${table.expiredAt} is null and ${table.cancelledAt} is null`),
 ]);
 

@@ -11,7 +11,7 @@ import { ActionForm, formValue } from "../../action-form";
 import { useWorkspaceUpdates } from "../../dashboard-common";
 import { DashboardError, DashboardPending } from "../../dashboard-state";
 import { formatTime } from "../../request-list";
-import { cancelTapRepair, checkTapRepairPayment, getTapRepairBooking, rateTapRepair } from "../../slot-booking.functions";
+import { cancelServiceBooking, checkServicePayment, getServiceBooking, rateServiceBooking } from "../../slot-booking.functions";
 import { BookingPaymentButton } from "../../booking-payment-button";
 import { formatBookingAmount } from "../../storefront-catalog";
 import { nonRefundableBooking, slotBookingLabels } from "../../slot-booking-status";
@@ -20,7 +20,7 @@ import "../../storefront.css";
 export const Route = createFileRoute("/book/$id")({
   loader: async ({ params }) => {
     if (!z.uuid().safeParse(params.id).success) throw notFound();
-    const result = await getTapRepairBooking({ data: { id: params.id } });
+    const result = await getServiceBooking({ data: { id: params.id } });
     if (result.requiresSignIn) throw redirect({ to: "/login" });
     if (!result.booking) throw notFound();
     return result.booking;
@@ -63,7 +63,7 @@ function BookingStatus() {
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="flex items-center gap-3">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f0eaf9] text-[#54427b] sm:size-12 dark:bg-[#302642] dark:text-[#d9c9fa]"><Droplet className="size-6" aria-hidden="true" /></span>
-            <div><h1 className="text-xl leading-tight font-extrabold tracking-tight sm:text-2xl">Tap repair</h1>
+            <div><h1 className="text-xl leading-tight font-extrabold tracking-tight sm:text-2xl">{booking.packageName}</h1>
               <time dateTime={booking.startsAt.toISOString()} className="text-xs text-muted-foreground sm:text-sm">{formatTime(booking.startsAt)}</time></div>
           </div>
           <Badge variant={tone} className="h-auto px-2.5 py-1 font-semibold" role="status">{slotBookingLabels[status]}</Badge>
@@ -99,18 +99,20 @@ function BookingStatus() {
         </dl>
         {(canPay || status === "confirmed") && <p className="text-sm text-muted-foreground">{nonRefundableBooking}</p>}
         <div className="flex flex-wrap items-start gap-3 empty:hidden">
-          {canPay && <BookingPaymentButton id={booking.id} amount={booking.paymentAmount} />}
-          {booking.checkoutAvailable && (booking.paymentStatus === "pending" || booking.paymentStatus === "refund_pending") && <ActionForm onAction={async () => checkTapRepairPayment({ data: { id: booking.id } })}>
+          {canPay && <BookingPaymentButton id={booking.id} amount={booking.paymentAmount} packageName={booking.packageName} />}
+          {booking.checkoutAvailable && (booking.paymentStatus === "pending" || booking.paymentStatus === "refund_pending") && <ActionForm onAction={async () => checkServicePayment({ data: { id: booking.id } })}>
             {(busy) => <Button type="submit" variant="outline" disabled={busy} className="h-11">{booking.paymentStatus === "refund_pending" ? "Check refund" : "Check payment"}</Button>}
           </ActionForm>}
-          {canCancel && <ActionForm onAction={async () => cancelTapRepair({ data: { id: booking.id } })}>{(busy) => <Button variant="outline" disabled={busy} className="h-11">Cancel request</Button>}</ActionForm>}
-          {(status === "unmatched" || status === "hold_expired" || status === "cancelled") && <Button asChild className="h-11"><Link to="/book/tap-repair">Choose another time</Link></Button>}
+          {canCancel && <ActionForm onAction={async () => cancelServiceBooking({ data: { id: booking.id } })}>{(busy) => <Button variant="outline" disabled={busy} className="h-11">Cancel request</Button>}</ActionForm>}
+          {(status === "unmatched" || status === "hold_expired" || status === "cancelled") && <Button asChild className="h-11">
+            <Link to="/book/service/$slug" params={{ slug: booking.packageSlug }} search={{ pin: booking.postalCode }}>Choose another time</Link>
+          </Button>}
         </div>
         {status === "completed" && <section className="space-y-3 border-t pt-4" aria-labelledby="visit-feedback-title">
           <h2 id="visit-feedback-title" className="font-semibold">Service feedback</h2>
           {booking.feedback ? <div className="space-y-1 text-sm"><p className="font-medium">Your rating · {booking.feedback.rating} / 5</p>
             {booking.feedback.comment && <p className="wrap-anywhere whitespace-pre-wrap text-muted-foreground">{booking.feedback.comment}</p>}</div>
-            : <ActionForm onAction={async form => rateTapRepair({ data: { id: booking.id, rating: Number(formValue(form, "rating")), comment: formValue(form, "comment") } })}>
+            : <ActionForm onAction={async form => rateServiceBooking({ data: { id: booking.id, rating: Number(formValue(form, "rating")), comment: formValue(form, "comment") } })}>
               {(busy) => <fieldset disabled={busy} className="grid gap-3">
                 <Field><FieldLabel htmlFor="visit-rating">Rating</FieldLabel>
                   <NativeSelect id="visit-rating" name="rating" defaultValue="" required><NativeSelectOption value="" disabled>Choose a rating</NativeSelectOption>

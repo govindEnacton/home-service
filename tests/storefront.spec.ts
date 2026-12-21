@@ -8,8 +8,8 @@ test("guests can search services and reuse their saved PIN after a reload", asyn
   await expect(page.getByRole("heading", { name: "Refrigerator repair" })).toBeVisible();
   await expect(page.locator('img[src$=".webp"]')).toHaveCount(0);
   await page.getByRole("link", { name: "View Sofa cleaning" }).click();
-  await expect(page.getByText("Booking hasn’t opened for sofa cleaning yet.")).toBeVisible();
-  await page.getByRole("link", { name: "Browse other services" }).click();
+  await expect(page.getByText("Enter your PIN to check times near you.")).toBeVisible();
+  await page.getByRole("link", { name: "Back to services" }).click();
 
   await page.getByRole("link", { name: "View Tap repair" }).click();
   await expect(page).toHaveURL(/\/services\/tap-repair$/);

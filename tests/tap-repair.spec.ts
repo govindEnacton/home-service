@@ -7,10 +7,13 @@ import { receivedCode, requestCode, submitCode } from "./support/customer-auth";
 
 const pin = "395007";
 const slotFormatter = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+const slotDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
 
-async function requestVisit(page: Page, email: string, slotLabel: string, name: string) {
+async function requestVisit(page: Page, email: string, startsAt: Date, name: string) {
+  const slotLabel = slotFormatter.format(startsAt);
   await page.setExtraHTTPHeaders({ "x-forwarded-for": `10.71.4.${randomInt(1, 255)}` });
-  await page.getByRole("link", { name: slotLabel, exact: true }).click();
+  await page.getByLabel("Visit date").selectOption(slotDate.format(startsAt));
+  await page.getByRole("button", { name: slotLabel, exact: true }).click();
   await page.getByRole("link", { name: "Sign in to request this time" }).click();
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByRole("button", { name: "Continue with email" }).click();
@@ -28,11 +31,11 @@ async function requestVisit(page: Page, email: string, slotLabel: string, name: 
   return new URL(page.url()).pathname.split("/").at(-1)!;
 }
 
-async function openTestCheckout(page: Page) {
+async function openTestCheckout(page: Page, amount = "₹299") {
   await page.route("https://checkout.razorpay.com/v1/checkout.js", (route) => route.fulfill({ contentType: "application/javascript", body: `
     window.Razorpay = class { constructor(options) { window.testCheckout = options; } open() {} };
   ` }));
-  await page.getByRole("button", { name: "Pay ₹299 in Test Mode" }).click();
+  await page.getByRole("button", { name: `Pay ${amount} in Test Mode` }).click();
   await page.waitForFunction(() => Boolean(Reflect.get(window, "testCheckout")));
   return page.evaluate(() => String(Reflect.get(window, "testCheckout").order_id));
 }
@@ -88,10 +91,9 @@ test("Tap repair prevents competing holds and paid cancellations, and refunds la
     await first.getByRole("button", { name: "Save location" }).click();
     await first.getByRole("link", { name: "See available times" }).click();
     await second.goto(`/book/tap-repair?pin=${pin}`);
-    const slotLabel = slotFormatter.format(start);
     const [firstId, secondId] = await Promise.all([
-      requestVisit(first, `tap-first-${token}@example.test`, slotLabel, "First customer"),
-      requestVisit(second, `tap-second-${token}@example.test`, slotLabel, "Second customer"),
+      requestVisit(first, `tap-first-${token}@example.test`, start, "First customer"),
+      requestVisit(second, `tap-second-${token}@example.test`, start, "Second customer"),
     ]);
 
     const otherTab = await providerContext.newPage();
@@ -203,8 +205,8 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
       await tx`update service_request set status = 'accepted' where id = ${requestId}`;
       await tx`insert into visit (request_id, provider_id, starts_at, ends_at, hold_until, confirmed_at)
         values (${requestId}, ${providerAccount.id}, ${startsAt}, ${endsAt}, ${startsAt}, now())`;
-      await tx`insert into slot_booking (id, customer_id, service_id, postal_code, address, starts_at, response_deadline, request_id)
-        values (${booking}, ${customerAccount.id}, ${plumbing.id}, ${pin}, '14 Workshop Lane, Surat', ${startsAt}, now(), ${requestId})`;
+      await tx`insert into slot_booking (id, customer_id, service_id, package_slug, quoted_amount, duration_minutes, postal_code, address, starts_at, response_deadline, request_id)
+        values (${booking}, ${customerAccount.id}, ${plumbing.id}, 'tap-repair', 29900, 45, ${pin}, '14 Workshop Lane, Surat', ${startsAt}, now(), ${requestId})`;
       await tx`insert into slot_booking_offer (booking_id, provider_id) values (${booking}, ${providerAccount.id})`;
       await tx`insert into booking_payment (booking_id, amount, status, order_id, payment_id)
         values (${booking}, 29900, 'paid', ${`order_${token}`}, ${`pay_${token}`})`;
@@ -269,8 +271,8 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await expect(customer).toHaveURL(new RegExp(`/book/${booking}$`));
     await customer.setViewportSize({ width: 1280, height: 800 });
     await customer.screenshot({ path: testInfo.outputPath("checkpoint-rail-desktop.png") });
-    await database`insert into slot_booking (id, customer_id, service_id, postal_code, address, starts_at, response_deadline)
-      select gen_random_uuid(), ${customerAccount.id}, ${plumbing.id}, ${pin}, '14 Workshop Lane, Surat', ${startsAt}, now() + interval '5 minutes'
+    await database`insert into slot_booking (id, customer_id, service_id, package_slug, quoted_amount, duration_minutes, postal_code, address, starts_at, response_deadline)
+      select gen_random_uuid(), ${customerAccount.id}, ${plumbing.id}, 'tap-repair', 29900, 45, ${pin}, '14 Workshop Lane, Surat', ${startsAt}, now() + interval '5 minutes'
       from generate_series(1, 7)`;
     await customer.goto("/");
     await customer.getByRole("button", { name: "Account menu" }).click();
@@ -284,6 +286,86 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await expect(customer.getByRole("link", { name: "View booking" })).toHaveCount(1);
   } finally {
     await Promise.all([customer.close(), provider.close()]);
+    await database.end({ timeout: 2 });
+  }
+});
+
+test("catalog packages use their own duration, date slots, and price with live offer counts", async ({ browser }, testInfo) => {
+  test.setTimeout(75_000);
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url || url === process.env.DATABASE_URL) throw new Error("Use an isolated test database.");
+  const database = postgres(url, { prepare: false });
+  const token = randomUUID();
+  const slug = `cleaning-test-${token}`;
+  const providerEmail = `clean-provider-${token}@example.test`;
+  const startsAt = new Date(Date.now() + 3 * 86_400_000);
+  startsAt.setUTCHours(4, 30, 0, 0);
+  const usedDays = new Set((await database`select distinct (a.starts_at at time zone 'Asia/Kolkata')::date::text as day
+    from provider_availability a join provider_service_area p using (provider_id)
+    join provider_service ps using (provider_id) join service s on s.id = ps.service_id
+    where p.postal_code = ${pin} and s.name = 'Cleaning' and a.starts_at >= ${startsAt}`).map(({ day }) => day));
+  while ([0, 1, 2].some(days => usedDays.has(slotDate.format(startsAt.getTime() + days * 86_400_000)))) {
+    startsAt.setUTCDate(startsAt.getUTCDate() + 1);
+  }
+  const secondDay = new Date(startsAt.getTime() + 2 * 86_400_000);
+  const closedDay = new Date(startsAt.getTime() + 86_400_000);
+  const shortSlot = new Date(startsAt.getTime() + 2 * 3_600_000);
+  const endsAt = (start: Date, duration: number) => new Date(start.getTime() + duration * 60_000);
+  const provider = await browser.newPage();
+  const customer = await browser.newPage({ viewport: { width: 360, height: 800 } });
+
+  try {
+    await provider.setExtraHTTPHeaders({ "x-forwarded-for": "10.71.5.3" });
+    await provider.goto("/provider/signup");
+    await provider.getByLabel("Name", { exact: true }).fill("Cleaning provider");
+    await provider.getByLabel("Email", { exact: true }).fill(providerEmail);
+    await provider.getByLabel("Password", { exact: true }).fill("pilot-test-password");
+    await provider.getByRole("button", { name: "Create account" }).click();
+    await expect(provider).toHaveURL(/\/provider\/overview$/);
+    const [account] = await database`select id from "user" where email = ${providerEmail}`;
+    await database.begin(async (tx) => {
+      const [cleaning] = await tx`select id from service where name = 'Cleaning'`;
+      await tx`insert into service_package (slug, service_id, name, description, minutes, test_amount)
+        values (${slug}, ${cleaning.id}, 'Test upholstery cleaning', 'Clean one fabric chair.', 60, 54900)`;
+      await tx`insert into service_provider (user_id, approval) values (${account.id}, 'approved')`;
+      await tx`insert into provider_service (provider_id, service_id, approval) values (${account.id}, ${cleaning.id}, 'approved')`;
+      await tx`insert into provider_service_area (provider_id, postal_code) values (${account.id}, ${pin})`;
+      await tx`insert into provider_availability (provider_id, starts_at, ends_at) values
+        (${account.id}, ${startsAt}, ${endsAt(startsAt, 60)}),
+        (${account.id}, ${shortSlot}, ${endsAt(shortSlot, 45)}),
+        (${account.id}, ${secondDay}, ${endsAt(secondDay, 60)})`;
+    });
+    await provider.goto("/provider/feedback");
+    const incoming = provider.getByRole("navigation", { name: "Provider navigation" }).getByRole("link", { name: "Incoming requests", exact: true });
+    await expect(incoming.getByText("1", { exact: true })).toHaveCount(0);
+    await customer.goto(`/book/service/${slug}?pin=${pin}`);
+    await expect(customer.getByRole("heading", { name: "Book Test upholstery cleaning" })).toBeVisible();
+    const date = customer.getByLabel("Visit date");
+    await date.selectOption(slotDate.format(startsAt));
+    await expect(customer.getByRole("button", { name: slotFormatter.format(shortSlot), exact: true })).toHaveCount(0);
+    await expect(customer.getByRole("button", { name: slotFormatter.format(secondDay), exact: true })).toHaveCount(0);
+    await date.selectOption(slotDate.format(closedDay));
+    await expect(customer.getByText("No times available. Choose another date.")).toBeVisible();
+    await date.selectOption(slotDate.format(secondDay));
+    await expect(customer.getByRole("button", { name: slotFormatter.format(secondDay), exact: true })).toBeVisible();
+    await customer.screenshot({ path: testInfo.outputPath("date-dropdown-mobile.png") });
+    const id = await requestVisit(customer, `clean-customer-${token}@example.test`, startsAt, "Cleaning customer");
+    await database`update service_package set test_amount = 64900 where slug = ${slug}`;
+    await expect(incoming.getByText("1", { exact: true })).toBeVisible();
+    await incoming.click();
+    const offer = provider.locator(`#offer-${id}`);
+    await expect(offer.getByRole("heading", { name: "Test upholstery cleaning" })).toBeVisible();
+    await offer.getByRole("button", { name: "Accept offer" }).click();
+    await expect(incoming.getByText("1", { exact: true })).toHaveCount(0);
+    const order = await openTestCheckout(customer, "₹549");
+    await captureTestPayment(customer, order);
+    await expect(customer.getByText("Visit confirmed", { exact: true })).toBeVisible();
+    const [booking] = await database`select b.package_slug, b.duration_minutes, p.amount, p.status from slot_booking b join booking_payment p on p.booking_id = b.id where b.id = ${id}`;
+    expect(booking).toEqual({ package_slug: slug, duration_minutes: 60, amount: 54900, status: "paid" });
+    await customer.getByRole("link", { name: "My bookings" }).click();
+    await expect(customer.getByRole("heading", { name: "Test upholstery cleaning", exact: true })).toBeVisible();
+  } finally {
+    await Promise.all([provider.close(), customer.close()]);
     await database.end({ timeout: 2 });
   }
 });

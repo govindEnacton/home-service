@@ -2,7 +2,7 @@ import { createFileRoute, Link, notFound, useRouter } from "@tanstack/react-rout
 import { ArrowLeft, ArrowRight, Clock3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatBookingAmount, serviceIllustration, serviceSlugPattern, storefrontSearch, tapRepairTestAmount } from "../../storefront-catalog";
+import { formatBookingAmount, serviceIllustration, serviceSlugPattern, storefrontSearch } from "../../storefront-catalog";
 import { StorefrontLocation } from "../../storefront-location";
 import { getStorefrontService } from "../../workspace.functions";
 import "../../storefront.css";
@@ -28,8 +28,8 @@ function ServiceDetail() {
     "no-pin": "Enter your PIN to check times near you.",
     "outside-pilot": `PIN ${pin} is outside the current Surat pilot area.`,
     "not-open": `Booking hasn’t opened for ${entry.name.toLowerCase()} yet.`,
-    "no-times": `There are no Tap repair times for PIN ${pin} in the next 14 days. Try another PIN or browse other services.`,
-    "available": `Tap repair has available times for PIN ${pin}.`,
+    "no-times": `There are no ${entry.name} times for PIN ${pin} in the next 14 days. Try another PIN or browse other services.`,
+    "available": `${entry.name} has available times for PIN ${pin}.`,
     "check-failed": "We couldn’t check availability just now. Try again.",
   };
 
@@ -44,7 +44,7 @@ function ServiceDetail() {
             <h1 id="service-name" className="storefront-heading">{entry.name}</h1>
             <p className="flex items-center gap-2 text-sm text-neutral-600"><Clock3 className="size-4" aria-hidden="true" /> About {entry.minutes} minutes</p>
             <p className="max-w-prose leading-relaxed text-neutral-700">{entry.description}</p>
-            {entry.slug === "tap-repair" && <p className="text-sm font-semibold">{formatBookingAmount(tapRepairTestAmount)} in Test Mode, after a provider accepts</p>}
+            {entry.testAmount && <p className="text-sm font-semibold">{formatBookingAmount(entry.testAmount)} in Test Mode, after a provider accepts</p>}
           </div>
         </section>
         <Card aria-labelledby="availability-title" className="rounded-3xl border border-[#e6e1f2] bg-white shadow-none">
@@ -53,7 +53,7 @@ function ServiceDetail() {
             <p role="status" className="text-sm leading-relaxed text-neutral-700">{messages[availability]}</p>
             <div className="flex flex-wrap gap-2">
               <StorefrontLocation pin={pin} guestPinToSave={guestPinToSave} />
-              {availability === "available" && <Button asChild className="h-11"><Link to="/book/tap-repair" search={{ pin }}>See available times <ArrowRight aria-hidden="true" /></Link></Button>}
+              {availability === "available" && <Button asChild className="h-11"><Link to="/book/service/$slug" params={{ slug: entry.slug }} search={{ pin }}>See available times <ArrowRight aria-hidden="true" /></Link></Button>}
               {availability === "check-failed" && <Button variant="outline" className="h-11" onClick={() => void router.invalidate()}>Try again</Button>}
             </div>
             {(availability === "no-times" || availability === "outside-pilot" || availability === "not-open") &&

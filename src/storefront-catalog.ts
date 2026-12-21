@@ -1,7 +1,6 @@
 export const pilotPins = ["395001", "395003", "395007", "395009"];
 export const pinPattern = /^[1-9][0-9]{5}$/;
 export const serviceSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-export const tapRepairTestAmount = 29_900;
 
 const rupees = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2, minimumFractionDigits: 0 });
 export const formatBookingAmount = (paise: number) => rupees.format(paise / 100);
@@ -9,6 +8,10 @@ export const formatBookingAmount = (paise: number) => rupees.format(paise / 100)
 export function readPin(value: unknown) {
   const pin = typeof value === "string" || typeof value === "number" ? String(value) : "";
   return pinPattern.test(pin) ? pin : undefined;
+}
+
+export function readSlotSearch(search: Record<string, unknown>): { pin?: string; slot?: string } {
+  return { pin: readPin(search.pin), slot: typeof search.slot === "string" && search.slot.length <= 30 ? search.slot : undefined };
 }
 
 export const serviceSections = [

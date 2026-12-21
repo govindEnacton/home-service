@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { startTapRepairPayment, verifyTapRepairPayment } from "./slot-booking.functions";
+import { startServicePayment, verifyServicePayment } from "./slot-booking.functions";
 import { formatBookingAmount } from "./storefront-catalog";
 
 type Success = { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string };
@@ -30,7 +30,7 @@ function loadCheckout() {
   return checkoutScript;
 }
 
-export function BookingPaymentButton({ id, amount }: { id: string; amount: number }) {
+export function BookingPaymentButton({ id, amount, packageName }: { id: string; amount: number; packageName: string }) {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -42,12 +42,12 @@ export function BookingPaymentButton({ id, amount }: { id: string; amount: numbe
     setMessage("");
     try {
       const Razorpay = await loadCheckout();
-      const order = await startTapRepairPayment({ data: { id } });
+      const order = await startServicePayment({ data: { id } });
       const checkout = new Razorpay({
-        key: order.keyId, order_id: order.orderId, amount: order.amount, currency: "INR", name: "Home Service", description: "Tap repair · Test Mode",
+        key: order.keyId, order_id: order.orderId, amount: order.amount, currency: "INR", name: "Home Service", description: `${packageName} · Test Mode`,
         modal: { ondismiss: () => { setBusy(false); void router.invalidate(); } },
         handler: (result) => {
-          void verifyTapRepairPayment({ data: { id, orderId: result.razorpay_order_id, paymentId: result.razorpay_payment_id, signature: result.razorpay_signature } })
+          void verifyServicePayment({ data: { id, orderId: result.razorpay_order_id, paymentId: result.razorpay_payment_id, signature: result.razorpay_signature } })
             .catch(() => setMessage("Payment is awaiting verification. Use Check payment for the latest status."))
             .finally(() => { setBusy(false); void router.invalidate(); });
         },

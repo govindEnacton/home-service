@@ -29,7 +29,7 @@ async function notifyHoldExpired(transaction: Transaction, requestIds: string[])
   await transaction.insert(notification).values(requests.flatMap((request) => [request.customerId, request.providerId].map((recipientId) => {
     const checkout = checkoutRequests.has(request.id);
     return { recipientId, requestId: checkout ? undefined : request.id, message: checkout
-      ? "The Tap repair hold expired. The slot is available again."
+      ? "The booking hold expired. The slot is available again."
       : "The proposed visit expired. The provider can offer another time." };
   })));
 }
@@ -46,7 +46,7 @@ export async function expireRequestsAndHolds() {
       isNull(slotBooking.requestId), isNull(slotBooking.expiredAt), isNull(slotBooking.cancelledAt), lte(slotBooking.responseDeadline, sql`now()`),
     )).returning({ customerId: slotBooking.customerId });
     if (unmatched.length) await transaction.insert(notification).values(unmatched.map(({ customerId }) => ({
-      recipientId: customerId, message: "No provider accepted the Tap repair slot. Choose another time.",
+      recipientId: customerId, message: "No provider accepted your requested slot. Choose another time.",
     })));
     const holds = await transaction.update(visit).set({ releasedAt: sql`now()` }).where(and(
       isNull(visit.releasedAt), isNull(visit.confirmedAt), lte(visit.holdUntil, sql`now()`),
@@ -73,13 +73,14 @@ async function releaseVisit(transaction: Transaction, active: ActiveVisit, now: 
   await transaction.update(visit).set({ releasedAt: now, codeNonce: null, codeExpiresAt: null }).where(eq(visit.id, active.id));
 }
 
-export async function reserveSlot(transaction: Transaction, request: Pick<Request, "id" | "providerId">, slotStart: string, checkoutHoldMs?: number) {
+export async function reserveSlot(transaction: Transaction, request: Pick<Request, "id" | "providerId">, slotStart: string, checkoutHoldMs?: number, minimumMinutes = 0) {
   const startsAt = new Date(slotStart);
   const [slot] = await transaction.select().from(providerAvailability).where(and(
     eq(providerAvailability.providerId, request.providerId), eq(providerAvailability.startsAt, startsAt),
   )).for("update");
   const now = new Date();
   if (!slot || slot.status !== "available" || slot.startsAt <= now) throw new Error("Choose an available future slot.");
+  if (slot.endsAt.getTime() - slot.startsAt.getTime() < minimumMinutes * 60_000) throw new Error("This slot is too short for the service.");
   const reclaimed = await transaction.update(visit).set({ releasedAt: now }).where(and(
     eq(visit.providerId, slot.providerId), eq(visit.startsAt, startsAt), isNull(visit.releasedAt),
     isNull(visit.confirmedAt), lte(visit.holdUntil, now),

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, CalendarDays, ClipboardList, Inbox, LayoutDashboard, Star, UserRound } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -14,7 +14,7 @@ import { ProviderSetup, type ProviderWorkspace } from "./provider-setup";
 import { ProviderSchedule, NeedsResponse } from "./provider-schedule";
 import { formatTime, RequestList } from "./request-list";
 import { ActionForm, formValue } from "./action-form";
-import { respondToTapRepair, sendTapRepairVisitCode, verifyTapRepairVisitCode } from "./slot-booking.functions";
+import { respondToBookingOffer, sendServiceVisitCode, verifyServiceVisitCode } from "./slot-booking.functions";
 
 const pages = [
   { label: "Overview", view: "overview", icon: LayoutDashboard },
@@ -42,11 +42,23 @@ export function ProviderDashboard({ workspace, view = "overview", bookingStatus 
   workspace: ProviderWorkspace; view?: ProviderPage; bookingStatus?: BookingGroup; signOut: ReactNode; signOutError: boolean; emailVerificationFailed?: boolean;
 }) {
   const navigate = useNavigate();
+  const [now, setNow] = useState(0);
   const profile = workspace.profile;
-  const pending = workspace.requests.filter(request => request.status === "pending");
+  const pending = workspace.requests.filter(request => request.status === "pending" && (!request.deadline || request.deadline.getTime() > now));
+  const incomingOffers = workspace.slotOffers.filter(offer => !offer.holdUntil && offer.responseDeadline.getTime() > now);
+  const upcomingOffers = workspace.incomingOffers.filter(({ deadline }) => deadline.getTime() > now);
+  const incomingCount = pending.length + upcomingOffers.length;
+  const nextExpiry = [...pending, ...upcomingOffers].reduce((next, { deadline }) => Math.min(next, deadline?.getTime() ?? Infinity), Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const remaining = nextExpiry - Date.now();
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [nextExpiry]);
   const bookings = workspace.requests.filter(request => bookingGroup(request) === bookingStatus);
   const slotBookings = workspace.slotOffers.filter((offer) => slotBookingGroup(offer) === bookingStatus);
-  return <DashboardShell workspace={workspace} pages={pages} view={view} signOut={signOut} signOutError={signOutError}>
+  return <DashboardShell workspace={workspace} pages={pages.map(page => page.view === "incoming-requests" ? { ...page, count: incomingCount } : page)}
+    view={view} signOut={signOut} signOutError={signOutError}>
 
     {view === "availability" && profile && profile.approval !== "approved" && <Alert><AlertDescription>
       <StatusBadge status={statusLabels[profile.approval]} /><p>{profile.approval === "pending" ? "Your provider profile is awaiting review. Customers can find you once your profile and a service are approved." : `Your profile needs an update. ${profile.reason ?? ""}`}</p>
@@ -58,8 +70,8 @@ export function ProviderDashboard({ workspace, view = "overview", bookingStatus 
     {view === "requests" && <RequestList provider requests={workspace.requests} slots={workspace.slots} showHeading={false} />}
     {view === "profile" && profile && <ProviderProfile workspace={workspace} profile={profile} emailVerificationFailed={emailVerificationFailed} />}
     {view === "incoming-requests" && <>
-      <SlotOffers offers={workspace.slotOffers.filter((offer) => !offer.holdUntil)} />
-      {(pending.length > 0 || !workspace.slotOffers.some((offer) => !offer.holdUntil)) && <RequestList provider requests={pending} slots={workspace.slots} showHeading={false}
+      <SlotOffers offers={incomingOffers} />
+      {(pending.length > 0 || incomingOffers.length === 0) && <RequestList provider requests={pending} slots={workspace.slots} showHeading={false}
       emptyMessage="No incoming requests need a response."
       onAccepted={async request => {
         await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "active" }, hash: `request-${request.id}` });
@@ -77,7 +89,7 @@ export function ProviderDashboard({ workspace, view = "overview", bookingStatus 
       {(bookings.length > 0 || slotBookings.length === 0) && <RequestList provider requests={bookings} slots={workspace.slots} showHeading={false} emptyMessage={bookingEmpty[bookingStatus]} />}
     </>}
     {view === "feedback" && <ProviderFeedback feedback={workspace.feedback} />}
-    {view === "overview" && <ProviderOverview workspace={workspace} />}
+    {view === "overview" && <ProviderOverview workspace={workspace} incomingCount={incomingCount} />}
   </DashboardShell>;
 }
 
@@ -85,7 +97,7 @@ function SlotOffers({ offers }: { offers: ProviderWorkspace["slotOffers"] }) {
   const navigate = useNavigate();
   if (!offers.length) return null;
   return <div className="grid gap-3">{offers.map((offer) => <Card key={offer.id} id={`offer-${offer.id}`}>
-    <CardHeader><CardTitle><h2>Tap repair</h2></CardTitle><p className="text-sm text-muted-foreground">{formatTime(offer.startsAt)} · PIN {offer.pin}</p></CardHeader>
+    <CardHeader><CardTitle><h2>{offer.packageName}</h2></CardTitle><p className="text-sm text-muted-foreground">{formatTime(offer.startsAt)} · PIN {offer.pin}</p></CardHeader>
     <CardContent className="space-y-3">
       {offer.cancelledAt ? <StatusBadge status="Cancelled" />
         : offer.confirmedAt ? <>
@@ -98,7 +110,7 @@ function SlotOffers({ offers }: { offers: ProviderWorkspace["slotOffers"] }) {
         : offer.holdUntil ? <><p className="font-medium">Awaiting payment</p><p className="text-sm text-muted-foreground">Slot held until {formatTime(offer.holdUntil)}.</p></>
         : <ActionForm onAction={async (form) => {
           const decision = form.get("decision") === "accept" ? "accept" : "decline";
-          await respondToTapRepair({ data: { id: offer.id, decision } });
+          await respondToBookingOffer({ data: { id: offer.id, decision } });
           if (decision === "accept") await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "active" } });
         }}>{(busy) => <><p className="text-sm text-muted-foreground">Respond by {formatTime(offer.responseDeadline)}.</p><div className="flex gap-2">
           <Button name="decision" value="accept" disabled={busy}>Accept offer</Button>
@@ -119,13 +131,13 @@ function SlotVisitActions({ offer }: { offer: ProviderWorkspace["slotOffers"][nu
         ? "Send the customer an arrival code when you reach the address. The code opens 30 minutes before the visit."
         : "Once the work is done, email the customer a separate completion code and ask them to share it."}</p>
     </div>
-    <ActionForm success={`The ${stage} code was emailed to the customer.`} onAction={async () => sendTapRepairVisitCode({ data: { id: offer.id, stage } })}>
+    <ActionForm success={`The ${stage} code was emailed to the customer.`} onAction={async () => sendServiceVisitCode({ data: { id: offer.id, stage } })}>
       {(busy) => <Button type="submit" variant={offer.codeExpiresAt ? "outline" : "default"} disabled={busy} className="min-h-11">
         {offer.codeExpiresAt ? "Resend" : "Email"} {stage} code
       </Button>}
     </ActionForm>
     {offer.codeExpiresAt && <ActionForm onAction={async (form) => {
-      await verifyTapRepairVisitCode({ data: { id: offer.id, stage, code: formValue(form, "visit-code").trim() } });
+      await verifyServiceVisitCode({ data: { id: offer.id, stage, code: formValue(form, "visit-code").trim() } });
       if (stage === "completion") await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "completed" }, hash: `offer-${offer.id}` });
     }}>{(busy) => <div className="flex flex-wrap items-end gap-2">
       <Field className="w-full max-w-48 gap-1.5">
@@ -138,12 +150,12 @@ function SlotVisitActions({ offer }: { offer: ProviderWorkspace["slotOffers"][nu
   </div>;
 }
 
-function ProviderOverview({ workspace }: { workspace: ProviderWorkspace }) {
+function ProviderOverview({ workspace, incomingCount }: { workspace: ProviderWorkspace; incomingCount: number }) {
   const active = workspace.requests.filter(request => bookingGroup(request) === "active").length + workspace.slotOffers.filter(offer => slotBookingGroup(offer) === "active").length;
   const completed = workspace.requests.filter(request => bookingGroup(request) === "completed").length + workspace.slotOffers.filter(offer => slotBookingGroup(offer) === "completed").length;
   const profile = workspace.profile;
   return <>
-    {workspace.slotOffers.some((offer) => !offer.holdUntil) && <Button asChild variant="outline" className="w-fit"><Link to="/provider/$view" params={{ view: "incoming-requests" }}>Review Tap repair offers <ArrowRight aria-hidden="true" /></Link></Button>}
+    {incomingCount > 0 && <Button asChild variant="outline" className="w-fit"><Link to="/provider/$view" params={{ view: "incoming-requests" }}>Review incoming requests ({incomingCount}) <ArrowRight aria-hidden="true" /></Link></Button>}
     <div className="grid gap-3 sm:grid-cols-2">
       {(["active", "completed"] as const).map(group => <Link key={group} to="/provider/$view" params={{ view: "bookings" }}
         search={{ status: group }} className="flex items-center justify-between gap-3 rounded-xl border bg-card p-4 hover:border-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2">

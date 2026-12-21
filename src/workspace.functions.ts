@@ -11,7 +11,7 @@ import { coverage, formatProviderAddress, isAvailabilityHour, offeringSelection,
 import { bookingGroups, providerPages, type BookingGroup, type ProviderPage } from "./provider-pages";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 import { pinPattern, pilotPins, serviceSlugPattern } from "./storefront-catalog";
-import { findTapRepairSlots, listCustomerBookings, listProviderSlotOffers } from "./slot-booking.server";
+import { findPackageSlots, listCustomerBookings, listIncomingOfferDeadlines, listProviderSlotOffers } from "./slot-booking.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.uuid();
@@ -67,7 +67,8 @@ async function storefrontLocation() {
 
 function storefrontPackages() {
   return db.select({ slug: servicePackage.slug, name: servicePackage.name, description: servicePackage.description,
-    minutes: servicePackage.minutes, category: service.name }).from(servicePackage).innerJoin(service, eq(service.id, servicePackage.serviceId));
+    serviceId: servicePackage.serviceId, minutes: servicePackage.minutes, testAmount: servicePackage.testAmount, category: service.name })
+    .from(servicePackage).innerJoin(service, eq(service.id, servicePackage.serviceId));
 }
 
 export const getStorefront = createServerFn({ method: "GET" }).handler(storefrontLocation);
@@ -82,15 +83,24 @@ export const getStorefrontService = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const [location, packages] = await Promise.all([storefrontLocation(), storefrontPackages().where(eq(servicePackage.slug, data.slug))]);
     const [entry] = packages;
-    let availability: "no-pin" | "outside-pilot" | "not-open" | "available" | "no-times" | "check-failed" = entry?.slug === "tap-repair" ? "no-pin" : "not-open";
-    if (entry?.slug === "tap-repair" && location.pin) {
+    let availability: "no-pin" | "outside-pilot" | "not-open" | "available" | "no-times" | "check-failed" = entry?.testAmount ? "no-pin" : "not-open";
+    if (entry?.testAmount && location.pin) {
       if (!pilotPins.includes(location.pin)) availability = "outside-pilot";
       else {
-        try { availability = (await findTapRepairSlots(location.pin)).length ? "available" : "no-times"; }
+        try { availability = (await findPackageSlots(entry, location.pin, 1)).length ? "available" : "no-times"; }
         catch { availability = "check-failed"; }
       }
     }
     return { ...location, entry, availability };
+  });
+
+export const getPackageBookingOptions = createServerFn({ method: "GET" })
+  .validator(z.object({ slug: z.string().max(80).regex(serviceSlugPattern), pin: indianPin.optional() }))
+  .handler(async ({ data }) => {
+    const [location, [entry]] = await Promise.all([storefrontLocation(), storefrontPackages().where(eq(servicePackage.slug, data.slug))]);
+    const pin = data.pin ?? location.pin;
+    const slots = entry?.testAmount && pin ? await findPackageSlots(entry, pin) : [];
+    return { ...location, pin, entry, slots };
   });
 
 export const saveStorefrontPin = createServerFn({ method: "POST" })
@@ -189,7 +199,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
 
     const catalog = await db.select().from(service).orderBy(asc(service.name));
     if (account.role === "provider") {
-      const [profiles, areas, offerings, requests, slots, suggestions, feedback, slotOffers] = await Promise.all([
+      const [profiles, areas, offerings, requests, slots, suggestions, feedback, slotOffers, incomingOffers] = await Promise.all([
         db.select({ address: serviceProvider.address, approval: serviceProvider.approval, reason: serviceProvider.rejectionReason })
           .from(serviceProvider).where(eq(serviceProvider.userId, account.id)),
         db.select({ postalCode: providerServiceArea.postalCode }).from(providerServiceArea)
@@ -207,18 +217,20 @@ export const getWorkspace = createServerFn({ method: "GET" })
         db.select({ id: categorySuggestion.id, name: categorySuggestion.name, approval: categorySuggestion.approval, reason: categorySuggestion.rejectionReason })
           .from(categorySuggestion).where(eq(categorySuggestion.providerId, account.id)).orderBy(asc(categorySuggestion.name)),
         data.providerPage === "feedback" ? db.select({
-          requestId: serviceFeedback.requestId, serviceName: sql<string>`case when ${slotBooking.id} is not null then 'Tap repair' else ${service.name} end`, customerName: user.name, rating: serviceFeedback.rating,
+          requestId: serviceFeedback.requestId, serviceName: sql<string>`coalesce(${servicePackage.name}, ${service.name})`, customerName: user.name, rating: serviceFeedback.rating,
           comment: serviceFeedback.comment, createdAt: serviceFeedback.createdAt,
         }).from(serviceFeedback).innerJoin(serviceRequest, eq(serviceFeedback.requestId, serviceRequest.id))
           .innerJoin(service, eq(serviceRequest.serviceId, service.id))
           .innerJoin(user, eq(serviceFeedback.customerId, user.id))
           .leftJoin(slotBooking, eq(slotBooking.requestId, serviceRequest.id))
+          .leftJoin(servicePackage, eq(servicePackage.slug, slotBooking.packageSlug))
           .where(eq(serviceRequest.providerId, account.id)).orderBy(desc(serviceFeedback.createdAt)) : [],
         data.providerPage === "incoming-requests" || data.providerPage === "bookings" || data.providerPage === "overview" || data.providerPage === "availability"
           ? listProviderSlotOffers(account.id) : [],
+        listIncomingOfferDeadlines(account.id),
       ]);
       const [draft] = profiles.length ? [] : await db.select().from(providerSetupDraft).where(eq(providerSetupDraft.userId, account.id));
-      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, feedback, slotOffers, catalog, inbox };
+      return { role: "provider" as const, canChangeEmail: emailCustomerAuth, draft: draft ?? null, viewer: { ...viewer, id: account.id, email: account.email }, profile: profiles[0], areas: areas.map((area) => area.postalCode), offerings, requests, slots, suggestions, feedback, slotOffers, incomingOffers, catalog, inbox };
     }
 
     const [profiles, requests, matches] = await Promise.all([

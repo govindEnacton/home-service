@@ -281,7 +281,7 @@ function ScheduleSlot({ slot, request, offer, past, overlap, selected, saving, o
         {request && <Link {...providerRequestLink(request)}
           className="line-clamp-2 text-xs wrap-anywhere underline underline-offset-2">{request.description}</Link>}
         {offer && <Link to="/provider/$view" params={{ view: "bookings" }} search={{ status: offer.endedAt ? "completed" : "active" }}
-          hash={`offer-${offer.id}`} className="text-xs underline underline-offset-2">Tap repair</Link>}
+          hash={`offer-${offer.id}`} className="text-xs underline underline-offset-2">{offer.packageName}</Link>}
       </div>}
   </li>;
 }
