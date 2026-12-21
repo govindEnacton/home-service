@@ -1,0 +1,1 @@
+var e={searching:`Finding a provider`,awaiting_payment:`Awaiting payment`,unmatched:`No provider accepted`,hold_expired:`Slot hold expired`,cancelled:`Cancelled`,confirmed:`Visit confirmed`,in_progress:`In service`,completed:`Completed`},t=`Confirmed bookings are non-refundable after payment.`;export{e as n,t};

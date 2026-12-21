@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-21T09:34:53.315Z",
+  "preset": "node-server",
+  "envName": "production",
+  "framework": {
+    "name": "nitro",
+    "version": "3.0.261211-rc"
+  },
+  "versions": {
+    "nitro": "3.0.261211-rc"
+  },
+  "serverEntry": "server/index.mjs",
+  "publicDir": "public",
+  "commands": {
+    "preview": "node ./server/index.mjs"
+  },
+  "config": {}
+}

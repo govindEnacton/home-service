@@ -1,0 +1,1 @@
+var e={customer:{login:`/login`,signup:`/signup`},provider:{login:`/provider/login`,signup:`/provider/signup`},admin:{login:`/admin/login`}},t=`x-home-service-login-role`;export{t as n,e as t};

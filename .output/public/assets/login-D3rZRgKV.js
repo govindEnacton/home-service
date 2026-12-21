@@ -1,0 +1,1 @@
+import{t as e}from"./auth-form-DjmB784_.js";import{r as t,wt as n}from"./index-D8b09jGI.js";var r=n();function i(){let{next:n,status:i}=t.useSearch();return(0,r.jsx)(e,{role:`provider`,next:n,bookingStatus:i})}export{i as component};
