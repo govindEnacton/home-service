@@ -88,6 +88,7 @@ export async function verifySlotVisitCode(providerId: string, id: string, stage:
       .where(eq(serviceRequest.id, requestId));
     await notify(transaction, active.customerId, stage === "arrival" ? "Your provider’s arrival was verified. Tap repair has started."
       : "Your Tap repair visit is complete.", requestId);
+    if (stage === "completion") await notify(transaction, providerId, "Tap repair was marked complete in your schedule.");
   });
   if (error) throw new Error(error);
 }

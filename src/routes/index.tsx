@@ -3,6 +3,7 @@ import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-rout
 import { ArrowRight, ChevronRight, Clock3, House, Plus, Search } from "lucide-react";
 import { Accordion } from "radix-ui";
 import { Button } from "@/components/ui/button";
+import { CustomerAccountMenu } from "../customer-account-nav";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { searchCatalog, serviceIllustration, storefrontSearch } from "../storefront-catalog";
@@ -46,8 +47,8 @@ function Home() {
   }
 
   const bookings = role === "customer"
-    ? <Link to="/dashboard" search={{ view: "requests" }}>Bookings</Link>
-    : <Link to="/login">Bookings</Link>;
+    ? <Link to="/bookings">My bookings</Link>
+    : <Link to="/login" search={{ next: "bookings" }}>My bookings</Link>;
 
   return <div className="storefront min-h-svh bg-white text-neutral-950">
     <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-white focus:p-3">Skip to content</a>
@@ -60,10 +61,9 @@ function Home() {
         </form>
         <div className="storefront-header-actions flex shrink-0 items-center gap-1.5 sm:gap-2">
           <StorefrontLocation pin={pin} guestPinToSave={guestPinToSave} />
-          <Button asChild className="h-11 rounded-full px-3.5">
-            {role ? <Link to="/dashboard" search={{ view: role === "customer" ? "requests" : undefined }}>{role === "customer" ? "Bookings" : "Account"}</Link>
-              : <Link to="/login" search={{ next: "storefront", ...search }}>Sign in</Link>}
-          </Button>
+          {role === "customer" ? <CustomerAccountMenu /> : <Button asChild className="h-11 rounded-full px-3.5">
+            {role ? <Link to="/dashboard">Account</Link> : <Link to="/login" search={{ next: "storefront", ...search }}>Sign in</Link>}
+          </Button>}
         </div>
       </div>
     </header>

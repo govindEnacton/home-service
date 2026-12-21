@@ -15,8 +15,9 @@ const googleErrors: Record<string, string> = {
   google_email_unverified: "Choose a Google account with a verified email, or continue with email.",
 };
 
-export function CustomerSignIn({ emailAvailable, google, error, storefront, tapRepair }: {
+export function CustomerSignIn({ emailAvailable, google, error, storefront, tapRepair, destination = "/" }: {
   emailAvailable: boolean; google: boolean; error?: string; storefront?: StorefrontSearch; tapRepair?: { slot?: string; pin?: string };
+  destination?: "/" | "/bookings" | "/profile";
 }) {
   const navigate = useNavigate();
   const router = useRouter();
@@ -85,7 +86,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, tapR
       }
       if (tapRepair) await navigate({ to: "/book/tap-repair", search: tapRepair, replace: true });
       else if (storefront) await navigate({ to: "/", search: storefront, replace: true });
-      else await navigate({ to: "/dashboard", search: {}, replace: true });
+      else await navigate({ to: destination, search: {}, replace: true });
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "Couldn’t sign in. Try again.");
     } finally {
@@ -109,7 +110,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, tapR
             const result = await authClient.signIn.social({
               provider: "google",
               callbackURL: tapRepair ? router.buildLocation({ to: "/book/tap-repair", search: tapRepair }).href
-                : storefront ? router.buildLocation({ to: "/", search: storefront }).href : "/dashboard",
+                : storefront ? router.buildLocation({ to: "/", search: storefront }).href : destination,
               errorCallbackURL: tapRepair ? router.buildLocation({ to: "/login", search: { next: "tap-repair", ...tapRepair } }).href
                 : storefront ? router.buildLocation({ to: "/login", search: { next: "storefront", ...storefront } }).href : "/login",
             });

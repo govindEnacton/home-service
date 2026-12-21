@@ -9,6 +9,7 @@ async function requireGuest() {
   if (session?.user.role === "provider") {
     throw redirect({ to: "/provider/$view", params: { view: "overview" }, replace: true });
   }
+  if (session?.user.role === "customer") throw redirect({ to: "/", replace: true });
   if (session) throw redirect({ to: "/dashboard", replace: true });
 }
 

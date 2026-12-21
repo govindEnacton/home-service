@@ -24,5 +24,5 @@ export async function requestCode(page: Page, email: string, path: "/login" | "/
 export async function submitCode(page: Page, code: string) {
   await page.getByLabel("Sign-in code").fill(code);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Find home services" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Home services in Surat" })).toBeVisible({ timeout: 20_000 });
 }

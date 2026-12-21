@@ -10,9 +10,11 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BookingsRouteImport } from './routes/bookings'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PageRouteImport } from './routes/page'
+import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AdminLoginRouteImport } from './routes/admin/login'
 import { Route as ApiUpdatesRouteImport } from './routes/api/updates'
@@ -31,6 +33,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BookingsRoute = BookingsRouteImport.update({
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -44,6 +51,11 @@ const LoginRoute = LoginRouteImport.update({
 const PageRoute = PageRouteImport.update({
   id: '/page',
   path: '/page',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignupRoute = SignupRouteImport.update({
@@ -110,9 +122,11 @@ const ApiRazorpayBookingWebhookRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/bookings': typeof BookingsRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/page': typeof PageRoute
+  '/profile': typeof ProfileRoute
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
@@ -128,9 +142,11 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/bookings': typeof BookingsRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/page': typeof PageRoute
+  '/profile': typeof ProfileRoute
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
@@ -147,9 +163,11 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/bookings': typeof BookingsRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/page': typeof PageRoute
+  '/profile': typeof ProfileRoute
   '/signup': typeof SignupRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
@@ -167,9 +185,11 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/bookings'
     | '/dashboard'
     | '/login'
     | '/page'
+    | '/profile'
     | '/signup'
     | '/admin/login'
     | '/api/updates'
@@ -185,9 +205,11 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/bookings'
     | '/dashboard'
     | '/login'
     | '/page'
+    | '/profile'
     | '/signup'
     | '/admin/login'
     | '/api/updates'
@@ -203,9 +225,11 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/bookings'
     | '/dashboard'
     | '/login'
     | '/page'
+    | '/profile'
     | '/signup'
     | '/admin/login'
     | '/api/updates'
@@ -222,9 +246,11 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BookingsRoute: typeof BookingsRoute
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
   PageRoute: typeof PageRoute
+  ProfileRoute: typeof ProfileRoute
   SignupRoute: typeof SignupRoute
   AdminLoginRoute: typeof AdminLoginRoute
   ApiUpdatesRoute: typeof ApiUpdatesRoute
@@ -248,6 +274,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/bookings': {
+      id: '/bookings'
+      path: '/bookings'
+      fullPath: '/bookings'
+      preLoaderRoute: typeof BookingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dashboard': {
       id: '/dashboard'
       path: '/dashboard'
@@ -267,6 +300,13 @@ declare module '@tanstack/react-router' {
       path: '/page'
       fullPath: '/page'
       preLoaderRoute: typeof PageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signup': {
@@ -358,9 +398,11 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BookingsRoute: BookingsRoute,
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
   PageRoute: PageRoute,
+  ProfileRoute: ProfileRoute,
   SignupRoute: SignupRoute,
   AdminLoginRoute: AdminLoginRoute,
   ApiUpdatesRoute: ApiUpdatesRoute,

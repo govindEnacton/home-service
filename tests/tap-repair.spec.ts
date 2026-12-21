@@ -45,7 +45,7 @@ async function captureTestPayment(page: Page, order: string) {
   return payment;
 }
 
-test("Tap repair prevents competing holds, confirms verified payments, and refunds cancellations and late captures", async ({ browser, request }) => {
+test("Tap repair prevents competing holds and paid cancellations, and refunds late captures", async ({ browser, request }) => {
   test.setTimeout(90_000);
   const url = process.env.TEST_DATABASE_URL;
   if (!url || url === process.env.DATABASE_URL) throw new Error("Use an isolated test database.");
@@ -60,6 +60,8 @@ test("Tap repair prevents competing holds, confirms verified payments, and refun
   const used = new Set(existing.map(({ starts_at }) => new Date(starts_at).getTime()));
   while (used.has(start.getTime())) start.setUTCDate(start.getUTCDate() + 1);
   const end = new Date(start.getTime() + 3_600_000);
+  const lateStart = new Date(start.getTime() + 2 * 3_600_000);
+  const lateEnd = new Date(lateStart.getTime() + 3_600_000);
   const providerContext = await browser.newContext();
   const provider = await providerContext.newPage();
   const first = await browser.newPage();
@@ -77,7 +79,7 @@ test("Tap repair prevents competing holds, confirms verified payments, and refun
       await tx`insert into service_provider (user_id, approval) values (${account.id}, 'approved')`;
       await tx`insert into provider_service (provider_id, service_id, approval) select ${account.id}, id, 'approved' from service where name = 'Plumbing'`;
       await tx`insert into provider_service_area (provider_id, postal_code) values (${account.id}, ${pin})`;
-      await tx`insert into provider_availability (provider_id, starts_at, ends_at) values (${account.id}, ${start}, ${end})`;
+      await tx`insert into provider_availability (provider_id, starts_at, ends_at) values (${account.id}, ${start}, ${end}), (${account.id}, ${lateStart}, ${lateEnd})`;
     });
 
     await first.goto(`/?category=plumbing&package=tap-repair`);
@@ -108,6 +110,7 @@ test("Tap repair prevents competing holds, confirms verified payments, and refun
     const winner = held.id === firstId ? first : second;
     const loser = held.id === firstId ? second : first;
     await expect(winner.getByText("Awaiting payment", { exact: true })).toBeVisible();
+    await expect(winner.getByText("Confirmed bookings are non-refundable after payment.")).toBeVisible();
     await expect(loser.getByText("Finding a provider", { exact: true })).toBeVisible();
     const order = await openTestCheckout(winner);
     await winner.evaluate(() => {
@@ -132,21 +135,22 @@ test("Tap repair prevents competing holds, confirms verified payments, and refun
     const [record] = await database`select status, order_id, payment_id from booking_payment where booking_id = ${held.id}`;
     expect(record).toEqual({ status: "paid", order_id: order, payment_id: payment });
 
-    await winner.getByRole("button", { name: "Cancel and request full refund" }).click();
-    await expect(winner.getByText("Cancelled", { exact: true })).toBeVisible();
-    if (await winner.getByRole("button", { name: "Check refund" }).isVisible()) await winner.getByRole("button", { name: "Check refund" }).click();
-    await expect(winner.getByText("The full test payment was refunded.")).toBeVisible();
-    await expect.poll(async () => {
-      const [{ count }] = await database`select count(*)::int as count from visit where provider_id = ${account.id} and starts_at = ${start} and released_at is null`;
-      return count;
-    }).toBe(0);
-    const unmatchedId = held.id === firstId ? secondId : firstId;
+    await expect(winner.getByRole("button", { name: /^Cancel/ })).toHaveCount(0);
+    await loser.getByRole("button", { name: "Cancel request" }).click();
+    await expect(loser.getByText("Cancelled", { exact: true })).toBeVisible();
+    await loser.getByRole("link", { name: "My bookings" }).click();
+    await expect(loser).toHaveURL(/\/bookings\?status=cancelled/);
+    await expect(loser.getByText("Cancelled", { exact: true }).and(loser.locator("[data-slot=badge]"))).toBeVisible();
+    await loser.goto(`/book/tap-repair?pin=${pin}&slot=${encodeURIComponent(lateStart.toISOString())}`);
+    await loser.getByRole("button", { name: "Find a provider" }).click();
+    await expect(loser.getByText("Finding a provider", { exact: true })).toBeVisible();
+    const lateId = new URL(loser.url()).pathname.split("/").at(-1)!;
     await provider.goto("/provider/incoming-requests");
-    await provider.locator(`#offer-${unmatchedId}`).getByRole("button", { name: "Accept offer" }).click();
+    await provider.locator(`#offer-${lateId}`).getByRole("button", { name: "Accept offer" }).click();
     await expect(loser.getByText("Awaiting payment", { exact: true })).toBeVisible();
     const lateOrder = await openTestCheckout(loser);
     await database`update visit set hold_until = now() - interval '1 second'
-      where request_id = (select request_id from slot_booking where id = ${unmatchedId})`;
+      where request_id = (select request_id from slot_booking where id = ${lateId})`;
     await captureTestPayment(loser, lateOrder);
     await expect(loser.getByText("Slot hold expired", { exact: true })).toBeVisible();
     await expect(loser.getByText("A full refund of ₹299 is pending.").or(loser.getByText("The full test payment was refunded."))).toBeVisible();
@@ -176,6 +180,8 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
   const requestId = randomUUID();
 
   try {
+    await customer.setExtraHTTPHeaders({ "x-forwarded-for": "10.71.5.1" });
+    await provider.setExtraHTTPHeaders({ "x-forwarded-for": "10.71.5.2" });
     await submitCode(customer, await requestCode(customer, customerEmail));
     await provider.goto("/provider/signup");
     await provider.getByLabel("Name", { exact: true }).fill("Visit plumber");
@@ -247,12 +253,35 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await expect(rail.locator('[data-state="done"]')).toHaveCount(4);
     const [result] = await database`select r.status, v.started_at, v.ended_at, v.code_nonce from service_request r join visit v on v.request_id = r.id where r.id = ${requestId}`;
     expect(result).toMatchObject({ status: "completed", started_at: expect.any(Date), ended_at: expect.any(Date), code_nonce: null });
+    await provider.getByRole("link", { name: "Availability", exact: true }).click();
+    const legend = provider.getByRole("list", { name: "Slot status legend" });
+    await expect(legend.getByRole("listitem")).toHaveCount(3);
+    await expect(provider.getByRole("list", { name: "Custom slots" }).getByText("Work done", { exact: true })).toBeVisible();
+    await customer.getByLabel("Rating", { exact: true }).selectOption("5");
+    await customer.getByLabel("Comment (optional)").fill("The drip is fixed.");
+    await customer.getByRole("button", { name: "Send feedback" }).click();
+    await expect(customer.getByText("Your rating · 5 / 5")).toBeVisible();
+    await provider.getByRole("link", { name: "Feedback", exact: true }).click();
+    await expect(provider.getByText("The drip is fixed.")).toBeVisible();
     await customer.getByRole("link", { name: "My bookings" }).click();
     await customer.getByRole("button", { name: /^Notifications/ }).click();
     await customer.getByRole("link", { name: "Your Tap repair visit is complete." }).click();
     await expect(customer).toHaveURL(new RegExp(`/book/${booking}$`));
     await customer.setViewportSize({ width: 1280, height: 800 });
     await customer.screenshot({ path: testInfo.outputPath("checkpoint-rail-desktop.png") });
+    await database`insert into slot_booking (id, customer_id, service_id, postal_code, address, starts_at, response_deadline)
+      select gen_random_uuid(), ${customerAccount.id}, ${plumbing.id}, ${pin}, '14 Workshop Lane, Surat', ${startsAt}, now() + interval '5 minutes'
+      from generate_series(1, 7)`;
+    await customer.goto("/");
+    await customer.getByRole("button", { name: "Account menu" }).click();
+    await customer.getByRole("menuitem", { name: "My bookings" }).click();
+    await expect(customer.getByRole("link", { name: "View booking" })).toHaveCount(6);
+    await customer.getByRole("link", { name: "Next" }).click();
+    await expect(customer.getByText("Page 2")).toBeVisible();
+    await expect(customer.getByRole("link", { name: "View booking" })).toHaveCount(1);
+    await customer.getByRole("navigation", { name: "Booking status" }).getByRole("link", { name: "Completed" }).click();
+    await expect(customer).toHaveURL(/\/bookings\?status=completed$/);
+    await expect(customer.getByRole("link", { name: "View booking" })).toHaveCount(1);
   } finally {
     await Promise.all([customer.close(), provider.close()]);
     await database.end({ timeout: 2 });

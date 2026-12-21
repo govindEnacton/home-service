@@ -9,7 +9,7 @@ This is the project record for the Surat pilot. The [V1 technical design](v1-tec
 - Give each account one role. Keep separate customer and provider sign-in. Providers complete guided onboarding and publish availability from their dashboard. A provisioned admin reviews providers, offerings, and category suggestions.
 - Book one fixed-price package and one visit per checkout. An inspection package covers diagnosis. Quotes and charges for additional work can follow in a later release.
 - Match approved providers who serve the job PIN and have the selected slot free. Offer the job to a small group, give them five minutes to respond, and give the customer ten minutes to pay after the first eligible provider accepts. Release an expired hold. Confirm the visit once payment is verified.
-- Refund a paid booking in full if it is cancelled before verified arrival. Offer a replacement or a new time when a provider cancels or misses a visit. Escalate disputes after arrival to the admin.
+- Customers can cancel before payment. Confirmed paid bookings are non-refundable through customer cancellation. A capture that cannot confirm a booking is reconciled and refunded. Provider cancellations, missed visits, and disputes are part of the support workflow.
 - Email separate arrival and completion codes. Show customers a progress timeline and show admins timestamps, actors, and reasons for exceptions.
 - Use Razorpay Test Mode for payment and refund flows. Show per-job provider earnings and simulate payouts. Hold disputed earnings for admin review. The commission rate and live payout rules are open.
 - Keep TanStack Start, Neon PostgreSQL, Better Auth, shadcn, and SSE. Use original SVG service illustrations, a soft lilac storefront, compact role dashboards, semantic status colors, and subtle motion that honors reduced-motion preferences.
@@ -22,10 +22,13 @@ This is the project record for the Surat pilot. The [V1 technical design](v1-tec
 | Customer sign-in | Available | Separate customer and provider entry points. Customers can use Google or email OTP when configured. |
 | Surat storefront and saved location | Available | Searchable PostgreSQL catalog, illustrated package cards, dedicated service pages, FAQs, and a saved location. The signed-in PIN migration has been applied to Neon. |
 | Tap repair slots and provider offers | Available | Pick a real slot, keep it through sign-in, and send an offer. First acceptance holds the time. Customers can cancel before payment. The booking migration is applied to Neon. |
-| Test checkout | Available | Open Razorpay checkout for the ₹299 Tap repair test price, verify the payment, and confirm a valid hold. A paid cancellation before arrival or a capture after the hold expires queues a full refund. |
+| Date-first slot picker | In design review | Three interactive layouts show the available times for the selected date. |
+| Test checkout | Available | Razorpay verifies the ₹299 test payment and confirms a valid hold. Customer cancellation ends when the booking is paid. A capture after the hold expires queues a refund because the booking could not be confirmed. |
+| Customer account and booking history | Available | The storefront account menu opens My bookings and Profile. Booking history is paginated across Active, Completed, and Cancelled cards. |
 | Paid booking details | Available | One card shows the provider, visit address, appointment, and four horizontal checkpoints from confirmation through completion. |
 | Arrival and completion | Available | The assigned provider emails separate codes to the customer. Arrival verification starts the visit. Completion verification closes it and moves it to the provider’s Completed tab. |
-| Visit changes and aftercare | Planned | Rescheduling, provider cancellations, receipts, customer reviews, and support from the booking. |
+| Service feedback | Available | Customers can leave one rating and comment on a completed Tap repair visit. Providers read it in Feedback and see Work done on their availability calendar. |
+| Visit changes and aftercare | Planned | Rescheduling, provider cancellations, receipts, and support from the booking. |
 | Provider earnings | Planned | Earnings per job, payout simulation, and holds for disputes. |
 | Admin operations | Planned | Catalog and coverage controls, provider reviews, unmatched jobs, payments, refunds, and dispute queues with an audit trail. |
 | Release checks | Planned | Booking concurrency and payment recovery tests, role-based browser flows, Docker, CI/CD, and deployment. |
@@ -40,7 +43,7 @@ flowchart LR
     C -->|Declined or expired| E[Choose another time]
     D -->|Verified test payment| F[Confirm the visit]
     D -->|Cancelled or expired| E
-    F -->|Cancelled before arrival| G[Queue a full refund]
+    D -->|Late capture without a confirmed visit| G[Queue a full refund]
     F -->|Arrival code verified| H[Start service]
     H -->|Completion code verified| I[Complete booking]
 ```

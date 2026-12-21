@@ -4,14 +4,17 @@ import { ArrowLeft, Check, Droplet } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { ActionForm } from "../../action-form";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
+import { ActionForm, formValue } from "../../action-form";
 import { useWorkspaceUpdates } from "../../dashboard-common";
 import { DashboardError, DashboardPending } from "../../dashboard-state";
 import { formatTime } from "../../request-list";
-import { cancelTapRepair, checkTapRepairPayment, getTapRepairBooking } from "../../slot-booking.functions";
+import { cancelTapRepair, checkTapRepairPayment, getTapRepairBooking, rateTapRepair } from "../../slot-booking.functions";
 import { BookingPaymentButton } from "../../booking-payment-button";
 import { formatBookingAmount } from "../../storefront-catalog";
-import { slotBookingLabels } from "../../slot-booking-status";
+import { nonRefundableBooking, slotBookingLabels } from "../../slot-booking-status";
 import "../../storefront.css";
 
 export const Route = createFileRoute("/book/$id")({
@@ -32,7 +35,7 @@ function BookingStatus() {
   useWorkspaceUpdates();
   const booking = Route.useLoaderData();
   const { status } = booking;
-  const canCancel = status === "searching" || status === "awaiting_payment" || status === "confirmed";
+  const canCancel = status === "searching" || status === "awaiting_payment";
   const canPay = status === "awaiting_payment" && booking.checkoutAvailable && booking.paymentStatus !== "review";
   const activeStep = status === "completed" ? 3 : status === "in_progress" ? 2 : status === "confirmed" ? Number(booking.codeRequested) : -1;
   const next = {
@@ -53,7 +56,8 @@ function BookingStatus() {
     : status === "confirmed" || status === "completed" ? "success" : "secondary";
 
   return <main className="storefront mx-auto grid max-w-2xl gap-5 px-4 py-8 sm:px-5 sm:py-12">
-    <Button asChild variant="ghost" className="h-11 justify-self-start"><Link to="/dashboard" search={{ view: "requests" }}><ArrowLeft aria-hidden="true" /> My bookings</Link></Button>
+    <Button asChild variant="ghost" className="h-11 justify-self-start"><Link to="/bookings"
+      search={{ status: status === "completed" ? "completed" : status === "cancelled" || status === "unmatched" || status === "hold_expired" ? "cancelled" : undefined }}><ArrowLeft aria-hidden="true" /> My bookings</Link></Button>
     <Card className="gap-5 rounded-3xl border-[#e4ddec] bg-card shadow-[0_10px_24px_#3a1e5411] dark:border-border">
       <CardHeader className="px-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -93,14 +97,31 @@ function BookingStatus() {
           <dt className="text-muted-foreground">Visit PIN</dt><dd>{booking.postalCode}</dd>
           {booking.paymentStatus === "paid" && <><dt className="text-muted-foreground">Payment</dt><dd>{formatBookingAmount(booking.paymentAmount)} · Test payment verified</dd></>}
         </dl>
+        {(canPay || status === "confirmed") && <p className="text-sm text-muted-foreground">{nonRefundableBooking}</p>}
         <div className="flex flex-wrap items-start gap-3 empty:hidden">
           {canPay && <BookingPaymentButton id={booking.id} amount={booking.paymentAmount} />}
           {booking.checkoutAvailable && (booking.paymentStatus === "pending" || booking.paymentStatus === "refund_pending") && <ActionForm onAction={async () => checkTapRepairPayment({ data: { id: booking.id } })}>
             {(busy) => <Button type="submit" variant="outline" disabled={busy} className="h-11">{booking.paymentStatus === "refund_pending" ? "Check refund" : "Check payment"}</Button>}
           </ActionForm>}
-          {canCancel && <ActionForm onAction={async () => cancelTapRepair({ data: { id: booking.id } })}>{(busy) => <Button variant="outline" disabled={busy} className="h-11">{status === "confirmed" ? "Cancel and request full refund" : "Cancel request"}</Button>}</ActionForm>}
+          {canCancel && <ActionForm onAction={async () => cancelTapRepair({ data: { id: booking.id } })}>{(busy) => <Button variant="outline" disabled={busy} className="h-11">Cancel request</Button>}</ActionForm>}
           {(status === "unmatched" || status === "hold_expired" || status === "cancelled") && <Button asChild className="h-11"><Link to="/book/tap-repair">Choose another time</Link></Button>}
         </div>
+        {status === "completed" && <section className="space-y-3 border-t pt-4" aria-labelledby="visit-feedback-title">
+          <h2 id="visit-feedback-title" className="font-semibold">Service feedback</h2>
+          {booking.feedback ? <div className="space-y-1 text-sm"><p className="font-medium">Your rating · {booking.feedback.rating} / 5</p>
+            {booking.feedback.comment && <p className="wrap-anywhere whitespace-pre-wrap text-muted-foreground">{booking.feedback.comment}</p>}</div>
+            : <ActionForm onAction={async form => rateTapRepair({ data: { id: booking.id, rating: Number(formValue(form, "rating")), comment: formValue(form, "comment") } })}>
+              {(busy) => <fieldset disabled={busy} className="grid gap-3">
+                <Field><FieldLabel htmlFor="visit-rating">Rating</FieldLabel>
+                  <NativeSelect id="visit-rating" name="rating" defaultValue="" required><NativeSelectOption value="" disabled>Choose a rating</NativeSelectOption>
+                    {[5, 4, 3, 2, 1].map(rating => <NativeSelectOption key={rating} value={rating}>{rating} out of 5</NativeSelectOption>)}
+                  </NativeSelect>
+                </Field>
+                <Field><FieldLabel htmlFor="visit-comment">Comment (optional)</FieldLabel><Textarea id="visit-comment" name="comment" maxLength={400} /></Field>
+                <Button className="min-h-11 justify-self-start">Send feedback</Button>
+              </fieldset>}
+            </ActionForm>}
+        </section>}
       </CardContent>
     </Card>
   </main>;

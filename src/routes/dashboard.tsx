@@ -28,6 +28,7 @@ export const Route = createFileRoute("/dashboard")({
     if (workspace.role === "provider") {
       throw redirect({ to: "/provider/$view", params: { view: view ?? "overview" }, hash: location.hash, replace: true });
     }
+    if (workspace.role === "customer" && !view && !serviceId && !postalCode) throw redirect({ to: "/", replace: true });
     return workspace;
   },
   component: Dashboard,
@@ -42,7 +43,7 @@ function Dashboard() {
   const search = Route.useSearch();
   const { signOut, signOutError } = useDashboardActions(workspace.role);
   if (workspace.role === "customer") {
-    return <CustomerDashboard workspace={workspace} search={{ ...search, view: search.view === "requests" || search.view === "profile" ? search.view : undefined }} signOut={signOut} signOutError={signOutError}
+    return <CustomerDashboard workspace={workspace} search={{ ...search, view: search.view === "requests" || search.view === "profile" ? search.view : "overview" }} signOut={signOut} signOutError={signOutError}
       profileForm={<ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone}
         name={workspace.viewer.name} defaultPostalCode={workspace.profile?.postalCode} />} />;
   }

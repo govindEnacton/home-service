@@ -277,7 +277,7 @@ function ScheduleSlot({ slot, request, offer, past, overlap, selected, saving, o
       </span>
     </Button> : <div className={slotLayout}>
         <span className="text-sm font-semibold tabular-nums">{range}</span>
-        <span className={status === "Past" ? "sr-only" : "text-xs font-medium"}>{status === "Completed" ? "Work done" : status}</span>
+        <span className={status === "Past" ? "sr-only" : "text-xs font-medium"}>{status === "Past" ? "Elapsed" : status === "Completed" ? "Work done" : status}</span>
         {request && <Link {...providerRequestLink(request)}
           className="line-clamp-2 text-xs wrap-anywhere underline underline-offset-2">{request.description}</Link>}
         {offer && <Link to="/provider/$view" params={{ view: "bookings" }} search={{ status: offer.endedAt ? "completed" : "active" }}

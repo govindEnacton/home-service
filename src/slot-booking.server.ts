@@ -109,11 +109,12 @@ const bookingStatuses: Record<BookingGroup, string[]> = {
 
 export async function listCustomerBookings(customerId: string, group: BookingGroup, page: number) {
   const slots = customerSlotBookings(customerId).as("customer_slots");
-  const current = db.select({ id: slots.id, startsAt: sql<Date | null>`${slots.startsAt}`.mapWith(visit.startsAt).as("visit_start"),
+  const current = db.select({ id: slots.id, startsAt: sql<Date | null>`${slots.startsAt}`.mapWith((value): Date | null => new Date(String(value))).as("visit_start"),
     provider: slots.provider, title: sql<string>`'Tap repair'`.as("booking_title"), status: sql<string>`${slots.status}`.as("status"),
-    payment: slots.paymentStatus, createdAt: sql<Date>`${slots.responseDeadline}`.as("booking_date"), pilot: sql<boolean>`true`.as("pilot") }).from(slots);
+    payment: sql<typeof bookingPayment.$inferSelect.status | null>`${slots.paymentStatus}`.as("payment_status"),
+    createdAt: sql<Date>`${slots.responseDeadline}`.as("booking_date"), pilot: sql<boolean>`true`.as("pilot") }).from(slots);
   const legacy = db.select({ id: serviceRequest.id, startsAt: visit.startsAt, provider: user.name, title: service.name,
-    status: sql<string>`${serviceRequest.status}::text`, payment: sql<typeof bookingPayment.status._.data | null>`null`,
+    status: sql<string>`${serviceRequest.status}::text`, payment: sql<typeof bookingPayment.$inferSelect.status | null>`null`,
     createdAt: serviceRequest.createdAt, pilot: sql<boolean>`false` })
     .from(serviceRequest).innerJoin(service, eq(service.id, serviceRequest.serviceId)).innerJoin(user, eq(user.id, serviceRequest.providerId))
     .leftJoin(visit, and(eq(visit.requestId, serviceRequest.id), isNull(visit.releasedAt)))

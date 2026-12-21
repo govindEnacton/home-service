@@ -85,7 +85,10 @@ test("one email-code screen creates a customer and returns them to the same acco
   const reused = await request.post("/api/auth/sign-in/email-otp", { data: { email, otp: code } });
   expect(reused.ok()).toBe(false);
   await page.goto("/signup");
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "Home services in Surat" })).toBeVisible();
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Profile", exact: true }).click();
+  await expect(page).toHaveURL(/\/profile$/);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Continue to Home Service", exact: true })).toBeVisible();
@@ -137,7 +140,8 @@ test("an existing customer keeps their profile when they switch from password to
     await submitCode(page, await requestCode(page, email));
     const current = await page.request.get("/api/auth/get-session");
     expect((await current.json()).user).toMatchObject({ id: legacy.id, name: "Existing customer", emailVerified: true });
-    await page.getByRole("link", { name: "Profile", exact: true }).click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Profile", exact: true }).click();
     await expect(page.getByLabel("Profile address")).toHaveValue("10 Existing Lane");
     await expect(page.getByLabel("Phone number")).toHaveValue("9876543210");
     await expect(database`select id from account where user_id = ${legacy.id} and provider_id = 'credential'`).resolves.toHaveLength(0);

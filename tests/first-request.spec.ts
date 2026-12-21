@@ -234,6 +234,7 @@ test("a customer and provider book, start, and complete a visit with live update
   await expect(grid.getByRole("button", { pressed: true })).toHaveCount(1);
 
   await submitCode(customer, await requestCode(customer, `customer-${suffix}@example.test`));
+  await customer.goto("/dashboard?view=overview");
   await expect(customer.getByRole("heading", { name: "Find home services" })).toBeVisible();
   await expect(customer.getByRole("heading", { name: "Complete your profile" })).toHaveCount(0);
   await customer.getByRole("button", { name: "Plumbing", exact: true }).click();
@@ -494,7 +495,7 @@ test("a customer and provider book, start, and complete a visit with live update
     await selectScheduleDay(provider, 1);
     await expect(provider.locator("#availability").getByText("Ended Early", { exact: true })).toBeVisible();
     await selectScheduleDay(provider, 2);
-    await expect(provider.locator("#availability").getByText("Completed", { exact: true })).toBeVisible();
+    await expect(provider.getByRole("list", { name: "Hourly availability" }).getByText("Work done", { exact: true })).toBeVisible();
     await provider.goto("/provider/requests");
 
     const pendingDetails = `Cancelled before response ${suffix}`;

@@ -74,7 +74,7 @@ export function DashboardShell({ workspace, pages, view, signOut, signOutError, 
           <span className="text-sm font-medium">{provider ? "Provider dashboard" : "Dashboard"}</span>
         </div>
         <div className="flex items-center gap-2">
-          <Notifications workspace={workspace} />
+          <Notifications items={workspace.inbox} providerRequests={workspace.role === "provider" ? workspace.requests : undefined} />
           {signOut}
         </div>
       </header>
@@ -86,10 +86,9 @@ export function DashboardShell({ workspace, pages, view, signOut, signOutError, 
   </SidebarProvider>;
 }
 
-function Notifications({ workspace }: { workspace: ShellProps["workspace"] }) {
-  const items = workspace.inbox;
-  const provider = workspace.role === "provider";
-  const requests = new Map(workspace.requests.map(request => [request.id, request]));
+export function Notifications({ items, providerRequests }: { items: ShellProps["workspace"]["inbox"]; providerRequests?: ShellProps["workspace"]["requests"] }) {
+  const provider = Boolean(providerRequests);
+  const requests = new Map(providerRequests?.map(request => [request.id, request]));
   const unread = items.filter((item) => !item.readAt).length;
   return <Sheet>
     <SheetTrigger asChild>

@@ -13,11 +13,9 @@ import { ActionForm, formValue } from "./action-form";
 import { MappedAddressInput } from "./address-map";
 import { formatTime, RequestList, requestStatusLabels } from "./request-list";
 import { submitRequest, type getWorkspace } from "./workspace.functions";
-import { slotBookingLabels } from "./slot-booking-status";
-import { Badge } from "@/components/ui/badge";
 
 export type CustomerDashboardSearch = {
-  view?: "requests" | "profile";
+  view?: "requests" | "profile" | "overview";
   serviceId?: string;
   postalCode?: string;
   retry?: string;
@@ -30,7 +28,7 @@ const serviceIcons = new Map([
   ["carpentry", Hammer], ["plumbing", Droplet], ["cleaning", Sparkles],
 ]);
 const pages = [
-  { label: "Overview", view: undefined, icon: House },
+  { label: "Overview", view: "overview", icon: House },
   { label: "My requests", view: "requests", icon: ClipboardList },
   { label: "Profile", view: "profile", icon: UserRound },
 ] as const;
@@ -43,34 +41,19 @@ export function CustomerDashboard({ workspace, search, profileForm, signOut, sig
   signOutError: boolean;
 }) {
   const navigate = useNavigate({ from: "/dashboard" });
-  const upcoming = workspace.slotBookings.find((booking) => booking.status === "confirmed" && booking.startsAt.getTime() >= Date.now());
   return <DashboardShell workspace={workspace} pages={pages} view={search.view} signOut={signOut} signOutError={signOutError}>
         {search.view === "requests" ? <>
           <h1 className="text-3xl font-semibold tracking-tight">My requests</h1>
-          {workspace.slotBookings.length > 0 && <Card><CardHeader><CardTitle><h2>Tap repair bookings</h2></CardTitle></CardHeader><CardContent>
-            <ul className="divide-y">{workspace.slotBookings.map((booking) => <li key={booking.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <div className="space-y-1"><div className="flex flex-wrap items-center gap-2"><p className="font-semibold">Tap repair</p><Badge variant={booking.status === "confirmed" || booking.status === "completed" ? "success" : booking.status === "cancelled" ? "negative" : "secondary"}>{slotBookingLabels[booking.status]}</Badge></div>
-                <p className="text-sm text-muted-foreground">{[formatTime(booking.startsAt), booking.provider].filter(Boolean).join(" · ")}</p>
-                {booking.paymentStatus === "refund_pending" && <p className="text-sm">Refund pending</p>}
-                {booking.paymentStatus === "refunded" && <p className="text-sm">Refunded</p>}
-              </div>
-              <Button asChild variant="outline"><Link to="/book/$id" params={{ id: booking.id }}>View booking</Link></Button>
-            </li>)}</ul>
-          </CardContent></Card>}
-          {(workspace.requests.length > 0 || workspace.slotBookings.length === 0) && <RequestList requests={workspace.requests} showHeading={false} onRetry={(request) => {
-            void navigate({ search: { serviceId: request.serviceId, postalCode: request.postalCode ?? undefined, retry: request.id } });
-          }} />}
+          <RequestList requests={workspace.requests} showHeading={false} onRetry={(request) => {
+            void navigate({ search: { view: "overview", serviceId: request.serviceId, postalCode: request.postalCode ?? undefined, retry: request.id } });
+          }} />
         </> : search.view === "profile" ? <>
           <h1 className="text-3xl font-semibold tracking-tight">Profile</h1>
           <div className="max-w-xl">{profileForm}</div>
           <Button asChild variant="outline">
-            <Link to="/dashboard" search={(current) => ({ ...current, view: undefined })}>Back to overview</Link>
+            <Link to="/dashboard" search={(current) => ({ ...current, view: "overview" })}>Back to overview</Link>
           </Button>
-        </> : <>
-          {upcoming && <Card><CardContent className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Upcoming Tap repair visit</h2><p className="text-sm text-muted-foreground">{formatTime(upcoming.startsAt)}</p></div>
-            <Button asChild variant="outline"><Link to="/book/$id" params={{ id: upcoming.id }}>View booking</Link></Button></CardContent></Card>}
-          <Overview workspace={workspace} search={search} />
-        </>}
+        </> : <Overview workspace={workspace} search={search} />}
   </DashboardShell>;
 }
 
@@ -93,7 +76,7 @@ function Overview({ workspace, search }: {
     const postalCode = postalField.current?.validity.valid ? postalField.current.value.trim().toUpperCase() : undefined;
     setSearching(true);
     try {
-      await navigate({ search: { serviceId, postalCode }, resetScroll: false });
+      await navigate({ search: { view: "overview", serviceId, postalCode }, resetScroll: false });
     } finally {
       setSearching(false);
     }
