@@ -1,1 +1,0 @@
-import{t as e}from"./auth-form-DjmB784_.js";import{wt as t}from"./index-D8b09jGI.js";var n=t(),r=()=>(0,n.jsx)(e,{role:`admin`});export{r as component};

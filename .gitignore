@@ -2,6 +2,7 @@
 refrence/
 # dependencies
 /node_modules
+/.output
 /.pnp
 .pnp.*
 .yarn/*
