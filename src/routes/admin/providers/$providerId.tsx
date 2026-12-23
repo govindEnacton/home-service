@@ -146,11 +146,5 @@ function ProfileSection({ data }: { data: Profile }) {
         {row.comment && <p className="wrap-anywhere text-sm">{row.comment}</p>}
         <p className="text-xs text-muted-foreground">{formatTime(row.createdAt)}</p>
       </li>)}</ul> : <AdminEmpty title="No feedback" description="Customer ratings and comments for completed visits will appear here." />}</AdminList>;
-    case "activity":
-      return <AdminList><ol aria-label="Provider activity" className="divide-y">{data.rows.map((row, index) => <li key={`${row.at}-${row.title}-${index}`} className="space-y-1 px-4 py-3">
-        <h2 className="wrap-anywhere font-medium">{row.title}</h2>
-        <p className="text-xs text-muted-foreground">{formatTime(row.at)}{row.who && ` · ${row.who}`}</p>
-        {row.reason && <p className="wrap-anywhere text-sm text-muted-foreground">{row.reason}</p>}
-      </li>)}</ol></AdminList>;
   }
 }
