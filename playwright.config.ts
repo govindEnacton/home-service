@@ -21,6 +21,7 @@ export default defineConfig({
       AUTH_FROM_EMAIL: "Home Service <signin@example.test>",
       BREVO_SMTP_USER: "playwright-smtp-user",
       BREVO_SMTP_KEY: "playwright-smtp-key",
+      BREVO_SMTP_PORT: "2525",
       GOOGLE_CLIENT_ID: "playwright-google-client",
       GOOGLE_CLIENT_SECRET: "playwright-google-secret",
       RAZORPAY_KEY_ID: "rzp_test_playwright",

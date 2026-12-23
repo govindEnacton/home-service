@@ -36,10 +36,13 @@ Use Brevo’s **Settings → SMTP & API → SMTP** page to get the SMTP login an
 ```dotenv
 BREVO_SMTP_USER="your Brevo SMTP login"
 BREVO_SMTP_KEY="your Brevo SMTP key"
+BREVO_SMTP_PORT=587
 AUTH_FROM_EMAIL="Home Service <signin@your-verified-domain.com>"
 ```
 
-Nodemailer connects to `smtp-relay.brevo.com:587` and requires STARTTLS. Authenticate the sender domain and configure the sender in Brevo before trying live delivery.
+Nodemailer connects to `smtp-relay.brevo.com` on `BREVO_SMTP_PORT`. Ports `587` and `2525` use STARTTLS, and `465` uses TLS from the start. Render Free blocks `465` and `587`. Brevo offers `2525` as an alternative, and Render documents HTTPS email APIs as its supported option for Free services. [Brevo SMTP ports](https://help.brevo.com/hc/en-us/articles/10905415650322-Which-SMTP-port-should-I-use-Port-587-465-or-2525) · [Render outbound connections](https://render.com/docs/outbound-connections#blocked-ports)
+
+Authenticate the sender domain and configure the sender in Brevo before trying live delivery.
 
 #### Google sign-in
 

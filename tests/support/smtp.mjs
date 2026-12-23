@@ -6,7 +6,7 @@ import nodemailer from "nodemailer";
 
 nodemailer.createTransport = ({ host, port, secure, requireTLS, auth }) => {
   assert.equal(host, "smtp-relay.brevo.com");
-  assert.equal(port, 587);
+  assert.equal(port, 2525);
   assert.equal(secure, false);
   assert.equal(requireTLS, true);
   assert.ok(auth.user === "playwright-smtp-user" && auth.pass === "playwright-smtp-key");

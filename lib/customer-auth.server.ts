@@ -4,13 +4,21 @@ const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
 const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
 const smtpUser = process.env.BREVO_SMTP_USER?.trim();
 const smtpKey = process.env.BREVO_SMTP_KEY?.trim();
+const smtpPort = Number(process.env.BREVO_SMTP_PORT);
 const from = process.env.AUTH_FROM_EMAIL?.trim();
+const smtpConfigured = Boolean(smtpUser && smtpKey && from);
+const validSmtpPort = Number.isInteger(smtpPort) && smtpPort > 0 && smtpPort <= 65535;
+const implicitTLS = smtpPort === 465;
 
-const transport = smtpUser && smtpKey && from ? nodemailer.createTransport({
+if (smtpConfigured && !validSmtpPort) {
+  console.warn("Set BREVO_SMTP_PORT to a valid SMTP port to enable email delivery.");
+}
+
+const transport = smtpConfigured && validSmtpPort ? nodemailer.createTransport({
   host: "smtp-relay.brevo.com",
-  port: 587,
-  secure: false,
-  requireTLS: true,
+  port: smtpPort,
+  secure: implicitTLS,
+  requireTLS: !implicitTLS,
   auth: { user: smtpUser, pass: smtpKey },
   connectionTimeout: 8_000,
   greetingTimeout: 8_000,
