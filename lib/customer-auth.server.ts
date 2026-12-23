@@ -71,14 +71,20 @@ function codeMessage(code: string, { subject, heading, instruction, notice, minu
   };
 }
 
-export async function sendCustomerCode(email: string, code: string) {
+export async function sendCustomerCode(email: string, code: string, purpose: "sign-in" | "email-change" = "sign-in") {
   if (!transport) throw new Error("Brevo SMTP is not configured.");
 
   try {
     await transport.sendMail({
       from,
       to: email,
-      ...codeMessage(code, {
+      ...codeMessage(code, purpose === "email-change" ? {
+        subject: "Home Service email change code",
+        heading: "Confirm your email change",
+        instruction: "Enter this code in your Home Service profile to verify this email address.",
+        notice: "Do not share this verification code with anyone.",
+        minutes: 5,
+      } : {
         subject: "Home Service sign-in code",
         heading: "Your sign-in code",
         instruction: "Enter this code on the Home Service sign-in page.",
@@ -88,7 +94,7 @@ export async function sendCustomerCode(email: string, code: string) {
     });
   } catch (error) {
     const { code: smtpCode, responseCode } = (error ?? {}) as { code?: string; responseCode?: number };
-    console.warn("Brevo SMTP could not send the sign-in code.", { smtpCode, responseCode });
+    console.warn("Brevo SMTP could not send the account verification code.", { smtpCode, responseCode });
     throw error;
   }
 }

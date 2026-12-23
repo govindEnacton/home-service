@@ -268,14 +268,16 @@ export const getCustomerBookings = createServerFn({ method: "GET" })
   });
 
 export const getCustomerProfile = createServerFn({ method: "GET" }).handler(async () => {
+  setResponseHeader("Cache-Control", "private, no-store");
   const account = await requireCustomerPage("profile");
   const [[profile], inbox] = await Promise.all([readCustomerProfile(account.id), readInbox(account.id)]);
-  return { profile, inbox, name: account.name, phone: account.phone };
+  return { profile, inbox, name: account.name, phone: account.phone, email: account.email, canChangeEmail: emailCustomerAuth };
 });
 
 export const getWorkspace = createServerFn({ method: "GET" })
   .validator(z.object({ serviceId: uuid.optional(), postalCode: postalCode.optional(), providerPage: z.enum(providerPages).optional(), hash: z.string().optional(), status: z.enum(bookingGroups).optional() }))
   .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
     const account = await requireUser(undefined, data.providerPage ? { page: data.providerPage, hash: data.hash, status: data.status } : undefined);
     if (data.providerPage && account.role !== "provider") throw redirect({ to: "/dashboard", replace: true });
     if (account.role === "admin") throw redirect({ to: "/admin", replace: true });
@@ -325,7 +327,7 @@ export const getWorkspace = createServerFn({ method: "GET" })
         ? discoverableOfferings(db, data.serviceId, data.postalCode).orderBy(asc(user.name))
         : [],
     ]);
-    return { role: "customer" as const, viewer, profile: profiles[0], requests, matches, catalog, inbox };
+    return { role: "customer" as const, viewer: { ...viewer, email: account.email }, canChangeEmail: emailCustomerAuth, profile: profiles[0], requests, matches, catalog, inbox };
   });
 
 export const saveProfile = createServerFn({ method: "POST" })

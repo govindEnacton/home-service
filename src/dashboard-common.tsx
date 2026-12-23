@@ -8,6 +8,7 @@ import { authClient } from "@/lib/auth-client";
 import { authRoutes } from "@/lib/auth-routes";
 import { MappedAddressInput } from "./address-map";
 import { ActionForm, formValue } from "./action-form";
+import { CustomerEmailSettings } from "./customer-email-settings";
 import { saveProfile } from "./workspace.functions";
 
 export function useWorkspaceUpdates() {
@@ -43,14 +44,16 @@ export function useDashboardActions(role: keyof typeof authRoutes) {
   return { signOut, signOutError };
 }
 
-export function ProfileForm({ address, phone, name, defaultPostalCode }: {
+export function ProfileForm({ address, phone, name, defaultPostalCode, email, canChangeEmail }: {
   address?: string | null; phone?: string | null; name?: string; defaultPostalCode?: string | null;
+  email: string; canChangeEmail: boolean;
 }) {
   const postalField = useRef<HTMLInputElement>(null);
   return <Card id="profile">
     <CardHeader><CardTitle><h2>Customer profile</h2></CardTitle>
       <CardDescription>Manage the contact details and default address used when booking a service.</CardDescription></CardHeader>
-    <CardContent>
+    <CardContent className="space-y-5">
+      <div className="border-b pb-5"><CustomerEmailSettings email={email} canChangeEmail={canChangeEmail} /></div>
       <ActionForm success="Profile saved." onAction={(form) => saveProfile({ data: {
         address: formValue(form, "address"), phone: formValue(form, "phone"),
         name: formValue(form, "name"),

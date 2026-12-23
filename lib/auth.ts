@@ -1,6 +1,6 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getAuthoritativeSessionFromCtx } from "better-auth/api";
 import { emailOTP } from "better-auth/plugins";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
@@ -12,12 +12,15 @@ const signupPath = "/sign-up/email";
 const passwordPath = "/sign-in/email";
 const sendCodePath = "/email-otp/send-verification-otp";
 const verifyCodePath = "/sign-in/email-otp";
+const requestEmailChangePath = "/email-otp/request-email-change";
+const changeEmailPath = "/email-otp/change-email";
 const emailCodes = emailOTP({
   storeOTP: "hashed",
   allowedAttempts: 3,
-  async sendVerificationOTP({ email, otp }, ctx) {
+  changeEmail: { enabled: true, verifyCurrentEmail: true },
+  async sendVerificationOTP({ email, otp, type }, ctx) {
     try {
-      await sendCustomerCode(email, otp);
+      await sendCustomerCode(email, otp, type === "email-verification" || type === "change-email" ? "email-change" : "sign-in");
     } catch {
       ctx?.setStatus(503);
     }
@@ -37,7 +40,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
-  // Email changes are initiated through the provider's password-confirmed server function.
+  // Providers use the password-confirmed server function. Customers use the OTP plugin.
   disabledPaths: ["/change-email", "/send-verification-email"],
   emailVerification: emailCustomerAuth ? {
     expiresIn: 30 * 60,
@@ -52,6 +55,15 @@ export const auth = betterAuth({
         throw new APIError("FORBIDDEN", { message: "Use the customer sign-in page to create an account." });
       }
       if (!emailCustomerAuth || !(path.startsWith("/email-otp/") || path === verifyCodePath)) return;
+      const sendsCurrentCode = path === sendCodePath && ctx.body?.type === "email-verification";
+      if (sendsCurrentCode || path === requestEmailChangePath || path === changeEmailPath) {
+        const current = await getAuthoritativeSessionFromCtx(ctx);
+        if (!current) throw new APIError("UNAUTHORIZED");
+        if (current.user.role !== "customer" || (sendsCurrentCode && ctx.body.email.toLowerCase() !== current.user.email.toLowerCase())) {
+          throw new APIError("FORBIDDEN");
+        }
+        return;
+      }
       if (!(path === verifyCodePath || (path === sendCodePath && ctx.body?.type === "sign-in"))) {
         throw new APIError("NOT_FOUND");
       }
@@ -135,7 +147,9 @@ export const auth = betterAuth({
           }
         },
         after: async (updated, context) => {
-          if (context?.path !== "/verify-email" || updated.role !== "provider") return;
+          const providerChangedEmail = context?.path === "/verify-email" && updated.role === "provider";
+          const customerChangedEmail = context?.path === changeEmailPath && updated.role === "customer";
+          if (!providerChangedEmail && !customerChangedEmail) return;
           const current = context.context.session?.session.id;
           await db.delete(session).where(and(eq(session.userId, updated.id), current ? ne(session.id, current) : undefined));
         },

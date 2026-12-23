@@ -6,6 +6,7 @@ import { isProviderPage, type ProviderPage } from "../provider-pages";
 import { CustomerDashboard, type CustomerDashboardSearch } from "../customer-dashboard";
 
 export const Route = createFileRoute("/dashboard")({
+  headers: () => ({ "Cache-Control": "private, no-store" }),
   validateSearch: (search: Record<string, unknown>): Omit<CustomerDashboardSearch, "view"> & { view?: ProviderPage } => ({
     view: isProviderPage(search.view) ? search.view : undefined,
     serviceId: typeof search.serviceId === "string" ? search.serviceId : undefined,
@@ -35,5 +36,6 @@ function Dashboard() {
     search={{ ...search, view: search.view === "requests" || search.view === "profile" ? search.view : "overview" }}
     signOut={signOut} signOutError={signOutError}
     profileForm={<ProfileForm address={workspace.profile?.address} phone={workspace.viewer.phone}
-      name={workspace.viewer.name} defaultPostalCode={workspace.profile?.postalCode} />} />;
+      name={workspace.viewer.name} defaultPostalCode={workspace.profile?.postalCode}
+      email={workspace.viewer.email} canChangeEmail={workspace.canChangeEmail} />} />;
 }

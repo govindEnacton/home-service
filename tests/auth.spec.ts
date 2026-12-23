@@ -1,4 +1,4 @@
-import { requestCode, submitCode } from "./support/customer-auth";
+import { receivedCode, requestCode, submitCode } from "./support/customer-auth";
 import { randomInt, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { expect, test } from "@playwright/test";
@@ -95,6 +95,55 @@ test("one email-code screen creates a customer and returns them to the same acco
   await submitCode(page, await requestCode(page, email));
   const returned = await page.request.get("/api/auth/get-session");
   expect((await returned.json()).user.id).toBe(first.id);
+});
+
+test("customers can change the profile email after verifying both addresses", async ({ page, browser, baseURL }, testInfo) => {
+  test.setTimeout(60_000);
+  const email = `profile-${randomUUID()}@example.test`;
+  const newEmail = `new-${email}`;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await submitCode(page, await requestCode(page, email));
+  const session = async () => (await page.request.get("/api/auth/get-session")).json();
+  const accountId = (await session()).user.id;
+  await page.goto("/profile");
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+
+  const otherDevice = await browser.newContext({ baseURL, extraHTTPHeaders: { "x-forwarded-for": "10.34.65.20" } });
+  try {
+    const otherPage = await otherDevice.newPage();
+    await submitCode(otherPage, await requestCode(otherPage, email));
+    const wrongAddress = await page.request.post("/api/auth/email-otp/send-verification-otp", { data: { email: newEmail, type: "email-verification" } });
+    expect(wrongAddress.status()).toBe(403);
+
+    await page.getByRole("button", { name: "Change email", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Change sign-in email" });
+    await dialog.getByLabel("New email").fill(newEmail);
+    await dialog.getByRole("button", { name: "Send code", exact: true }).click();
+    await expect(dialog.getByLabel("Current email code")).toBeFocused();
+    const currentCode = await receivedCode(email);
+    await dialog.getByLabel("Current email code").fill(currentCode === "000000" ? "111111" : "000000");
+    await dialog.getByRole("button", { name: "Verify current email" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("That code didn’t match");
+    await dialog.getByLabel("Current email code").fill(currentCode);
+    await dialog.getByRole("button", { name: "Verify current email" }).click();
+    await expect(dialog.getByLabel("New email code")).toBeFocused();
+    expect((await session()).user.email).toBe(email);
+    await dialog.screenshot({ path: testInfo.outputPath("customer-email-change-mobile.png") });
+
+    await dialog.getByLabel("New email code").fill(await receivedCode(newEmail));
+    await dialog.getByRole("button", { name: "Confirm new email" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Email updated." })).toBeVisible();
+    await expect(page.getByText(newEmail, { exact: true })).toBeVisible();
+    expect((await session()).user).toMatchObject({ id: accountId, email: newEmail, emailVerified: true });
+    expect(await (await otherDevice.request.get("/api/auth/get-session")).json()).toBeNull();
+    await page.reload();
+    await expect(page.getByText(newEmail, { exact: true })).toBeVisible();
+    await submitCode(otherPage, await requestCode(otherPage, newEmail));
+    const signedBackIn = await otherDevice.request.get("/api/auth/get-session");
+    expect((await signedBackIn.json()).user).toMatchObject({ id: accountId, email: newEmail });
+  } finally {
+    await otherDevice.close();
+  }
 });
 
 test("resend shows a countdown, becomes available, and starts another wait after sending", async ({ page }, testInfo) => {
