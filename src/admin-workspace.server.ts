@@ -191,7 +191,6 @@ type Offering = {
 };
 type Suggestion = { id: string; name: string; approval: Offering["approval"]; reason: string | null };
 type Feedback = { id: string; title: string; rating: number | null; comment: string | null; createdAt: string };
-type Activity = { title: string; who: string | null; at: string; reason: string | null };
 
 export async function readAdminProvider(id: string, search: z.infer<typeof adminProviderProfileSearch>) {
   const [provider] = await db.execute<ProviderDetails>(sql`select b.*, u.email_verified as "emailVerified",
@@ -222,20 +221,6 @@ export async function readAdminProvider(id: string, search: z.infer<typeof admin
         from service_feedback f join service_request r on r.id = f.request_id join service s on s.id = r.service_id
         left join slot_booking b on b.request_id = r.id left join service_package p on p.slug = b.package_slug
         where r.provider_id = ${id}`, sql`"createdAt" desc, id`, search.page) };
-    case "activity":
-      return { provider, tab: "activity" as const, ...await pageOf<Activity>(sql`
-        select coalesce(e.service_name, 'Provider account') || case when e.enabled then ' enabled' else ' disabled' end as title,
-          a.name as who, ${iso(sql`e.created_at`)} as at, e.reason
-        from provider_access_event e join "user" a on a.id = e.admin_id where e.provider_id = ${id}
-        union all select 'Profile ' || p.approval::text, a.name, ${iso(sql`p.reviewed_at`)}, p.rejection_reason
-        from service_provider p left join "user" a on a.id = p.reviewed_by where p.user_id = ${id} and p.reviewed_at is not null
-        union all select s.name || ' offering ' || p.approval::text, a.name, ${iso(sql`p.reviewed_at`)}, p.rejection_reason
-        from provider_service p join service s on s.id = p.service_id left join "user" a on a.id = p.reviewed_by
-        where p.provider_id = ${id} and p.reviewed_at is not null
-        union all select c.name || ' suggestion ' || c.approval::text, a.name, ${iso(sql`c.reviewed_at`)}, c.rejection_reason
-        from category_suggestion c left join "user" a on a.id = c.reviewed_by where c.provider_id = ${id} and c.reviewed_at is not null
-        union all select 'Provider registered', null, ${iso(sql`u.created_at at time zone 'UTC'`)}, null from "user" u where u.id = ${id}`,
-      sql`at desc, title`, search.page) };
     default:
       return { provider, tab: "overview" as const };
   }

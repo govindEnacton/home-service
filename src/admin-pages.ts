@@ -35,7 +35,7 @@ export const adminProviderSearch = z.object({
 
 export const providerAdminTabs = [
   ["overview", "Overview"], ["services", "Services"], ["bookings", "Bookings"],
-  ["feedback", "Feedback"], ["activity", "Activity"],
+  ["feedback", "Feedback"], 
 ] as const;
 
 export const adminProviderProfileSearch = z.object({
