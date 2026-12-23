@@ -83,7 +83,7 @@ function ProfileSection({ data }: { data: Profile }) {
       const details = [
         ["Email", `${provider.email} · ${provider.emailVerified ? "Verified" : "Unverified"}`],
         ["Phone", provider.phone], ["Business address", provider.address],
-        ["Service PIN codes", provider.coverage.join(", ")], ["Provider ID", provider.id],
+        ["Service PIN codes", provider.coverage.join(", ")], 
         ["Joined", formatTime(provider.joinedAt)], ["Rejection reason", provider.reason],
       ];
       return <Card className="rounded-xl shadow-none">
