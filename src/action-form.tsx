@@ -4,9 +4,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 
 export const formValue = (form: FormData, key: string) => String(form.get(key) ?? "");
 
-export function ActionForm({ children, onAction, success }: {
+export function ActionForm({ children, onAction, onSaved, success }: {
   children: (busy: boolean) => ReactNode;
   onAction: (form: FormData) => Promise<void>;
+  onSaved?: () => void;
   success?: string;
 }) {
   const router = useRouter();
@@ -23,8 +24,9 @@ export function ActionForm({ children, onAction, success }: {
     const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter);
     try {
       await onAction(form);
-      await router.invalidate();
+      await router.invalidate({ sync: Boolean(onSaved) });
       setSaved(true);
+      onSaved?.();
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not save your changes. Try again.");
     } finally {

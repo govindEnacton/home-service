@@ -2,18 +2,20 @@ import { createFileRoute } from "@tanstack/react-router";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { notification } from "@/db/schema";
-import { auth } from "@/lib/auth";
+import { getActiveSession } from "@/lib/auth";
 
 export const Route = createFileRoute("/api/updates")({
   server: { handlers: {
     GET: async ({ request }) => {
-      const session = await auth.api.getSession({ headers: request.headers });
+      const session = await getActiveSession(request.headers);
       if (!session) return new Response(null, { status: 401 });
       const recipientId = session.user.id;
       let timer: ReturnType<typeof setInterval> | undefined;
+      let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
       let stopped = false;
       const stop = () => {
         if (timer) clearInterval(timer);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
         stopped = true;
         request.signal.removeEventListener("abort", stop);
       };
@@ -42,6 +44,11 @@ export const Route = createFileRoute("/api/updates")({
           if (request.signal.aborted) { stop(); controller.close(); return; }
           request.signal.addEventListener("abort", stop, { once: true });
           timer = setInterval(() => void tick(), 1_500);
+          // Close cleanly before a hosted function times out so EventSource can reconnect.
+          reconnectTimer = setTimeout(() => {
+            if (!stopped) controller.close();
+            stop();
+          }, 50_000);
           void tick();
         },
         cancel: stop,

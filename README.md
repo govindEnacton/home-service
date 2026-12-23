@@ -4,6 +4,12 @@ TanStack Start app for customers requesting home services, providers managing of
 
 The [V2 roadmap](docs/v2-roadmap.md) records the Surat storefront decisions, verification, and remaining features.
 
+## Admin console
+
+Sign in at `/admin/login` to open `/admin`. The overview links to provider profile, offering, and category approvals, the booking timeline, and Razorpay Test Mode payment records. Rejections require a reason that the provider can see. Bookings and payments are read-only.
+
+Open **Providers** to search the directory and inspect a provider’s profile, services, bookings, availability, feedback, or activity. Disabling an account revokes its sessions and blocks new work. Confirmed visits stay visible for follow-up. Disabling a service blocks new requests for that offering and keeps the provider’s own availability setting.
+
 ## Catalog test checkout
 
 Set `RAZORPAY_KEY_ID` to a Razorpay Test Mode key ID and `RAZORPAY_KEY_SECRET` to its secret in `.env`. Use automatic capture in Razorpay Test Mode. Once a provider accepts, Standard Checkout uses the price saved with the selected package when the customer requested it. The migration seeds the current catalog at ₹299 in Test Mode. Set a package’s `service_package.test_amount` in paise to change its price for new bookings. The customer can check payment status from the booking page. The running server reconciles pending orders and refunds after the first app request.

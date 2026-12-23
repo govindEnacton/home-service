@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { customerProfile } from "@/db/schema";
-import { auth } from "@/lib/auth";
+import { getActiveSession } from "@/lib/auth";
 import { phoneNumber } from "./provider-details";
 import { pinPattern, serviceSlugPattern } from "./storefront-catalog";
 import { cancelSlotBooking, createPackageBooking, leaveSlotBookingFeedback, readSlotBooking, respondToSlotOffer } from "./slot-booking.server";
@@ -13,7 +13,7 @@ import { orderId, paymentId, razorpayTestKeys } from "./razorpay.server";
 import { issueSlotVisitCode, verifySlotVisitCode } from "./slot-visit.server";
 
 async function requireAccount(role: "customer" | "provider") {
-  const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+  const account = (await getActiveSession(getRequestHeaders()))?.user;
   if (account?.role !== role) throw new Response("Sign in to continue.", { status: account ? 403 : 401 });
   return account;
 }
@@ -34,7 +34,7 @@ export const getServiceBooking = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.uuid() }))
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "private, no-store");
-    const role = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+    const role = (await getActiveSession(getRequestHeaders()))?.user;
     if (!role) return { requiresSignIn: true as const };
     const booking = role.role === "customer" ? await readSlotBooking(role.id, data.id) : null;
     return { requiresSignIn: false as const, booking: booking ? { ...booking,

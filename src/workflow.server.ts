@@ -1,7 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { adminProfile, notification, providerAvailability, serviceProvider, serviceRequest, slotBooking, visit } from "@/db/schema";
+import { adminProfile, notification, providerAvailability, providerService, serviceProvider, serviceRequest, slotBooking, user, visit } from "@/db/schema";
 
 import { visitHoldDeadline } from "./visit-hold";
 
@@ -18,6 +18,12 @@ export async function notify(transaction: Transaction, recipientId: string, mess
 export async function notifyAdmin(transaction: Transaction, message: string) {
   const [admin] = await transaction.select({ userId: adminProfile.userId }).from(adminProfile);
   if (admin) await notify(transaction, admin.userId, message);
+}
+
+export async function providerAccountEnabled(transaction: Transaction, providerId: string) {
+  const [account] = await transaction.select({ disabledAt: user.providerDisabledAt }).from(user)
+    .where(eq(user.id, providerId)).for("share");
+  return Boolean(account && !account.disabledAt);
 }
 
 async function notifyHoldExpired(transaction: Transaction, requestIds: string[]) {
@@ -139,6 +145,13 @@ export async function changeRequest(actorId: string, data: { requestId: string; 
     switch (data.action) {
       case "propose":
         if (!isProvider || !data.slotStart || !(canRespond || status === "accepted")) throw invalid();
+        if (canRespond) {
+          const [offering] = await transaction.select({ disabledAt: providerService.disabledByAdminAt }).from(providerService)
+            .where(and(eq(providerService.providerId, request.providerId), eq(providerService.serviceId, request.serviceId))).for("share");
+          if (!offering || offering.disabledAt || !(await providerAccountEnabled(transaction, request.providerId))) {
+            throw new Error("This provider or service is unavailable for new requests.");
+          }
+        }
         if (active) {
           if (active.confirmedAt || active.holdUntil > now) throw invalid();
           await releaseVisit(transaction, active, now);
@@ -157,6 +170,7 @@ export async function changeRequest(actorId: string, data: { requestId: string; 
       case "reschedule":
         if (isProvider || status !== "accepted" || !active || active.confirmedAt || active.holdUntil <= now) throw invalid();
         if (data.action === "confirm") {
+          if (!(await providerAccountEnabled(transaction, request.providerId))) throw new Error("This provider is unavailable. Choose another provider.");
           await transaction.update(visit).set({ confirmedAt: now }).where(eq(visit.id, active.id));
           await send("The customer confirmed the visit.");
         } else {

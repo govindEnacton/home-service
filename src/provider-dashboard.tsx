@@ -110,8 +110,8 @@ function SlotOffers({ offers }: { offers: ProviderWorkspace["slotOffers"] }) {
         : offer.holdUntil ? <><p className="font-medium">Awaiting payment</p><p className="text-sm text-muted-foreground">Slot held until {formatTime(offer.holdUntil)}.</p></>
         : <ActionForm onAction={async (form) => {
           const decision = form.get("decision") === "accept" ? "accept" : "decline";
-          await respondToBookingOffer({ data: { id: offer.id, decision } });
-          if (decision === "accept") await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "active" } });
+          const { accepted } = await respondToBookingOffer({ data: { id: offer.id, decision } });
+          if (accepted) await navigate({ to: "/provider/$view", params: { view: "bookings" }, search: { status: "active" } });
         }}>{(busy) => <><p className="text-sm text-muted-foreground">Respond by {formatTime(offer.responseDeadline)}.</p><div className="flex gap-2">
           <Button name="decision" value="accept" disabled={busy}>Accept offer</Button>
           <Button name="decision" value="decline" variant="outline" disabled={busy}>Decline</Button>

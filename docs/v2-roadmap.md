@@ -23,7 +23,7 @@ This is the project record for the Surat pilot. The [V1 technical design](v1-tec
 | Surat storefront and saved location | Available | Searchable PostgreSQL catalog, illustrated package cards, dedicated service pages, FAQs, and a saved location. The signed-in PIN migration has been applied to Neon. |
 | Catalog package bookings | Available | A shared route uses each package’s category, duration, and Test Mode price. Only approved providers covering the visit PIN and free for long enough receive offers. First acceptance holds the time. |
 | Date-first slot picker | Available | A date dropdown shows only that day’s available times, grouped into morning and later slots in IST. |
-| Provider request count | Available | Incoming requests shows the number awaiting a response, including direct requests and package offers. The count updates as requests arrive, expire, or are handled. |
+| Provider request count | Available | Incoming requests shows the number awaiting a response, including direct requests and package offers. The count updates as requests arrive, expire, or are handled. When one provider accepts a shared offer, the remaining providers' queues clear it automatically. |
 | Test checkout | Available | Razorpay verifies the quoted test payment and confirms a valid hold. Customer cancellation ends when the booking is paid. A capture after the hold expires queues a refund because the booking could not be confirmed. |
 | Customer account and booking history | Available | The storefront account menu opens My bookings and Profile. Booking history is paginated across Active, Completed, and Cancelled cards. |
 | Paid booking details | Available | One card shows the provider, visit address, appointment, and four horizontal checkpoints from confirmation through completion. |
@@ -31,7 +31,9 @@ This is the project record for the Surat pilot. The [V1 technical design](v1-tec
 | Service feedback | Available | Customers can leave one rating and comment on a completed visit. Providers read it in Feedback and see Work done on their availability calendar. |
 | Visit changes and aftercare | Planned | Rescheduling, provider cancellations, receipts, and support from the booking. |
 | Provider earnings | Planned | Earnings per job, payout simulation, and holds for disputes. |
-| Admin operations | Planned | Catalog and coverage controls, provider reviews, unmatched jobs, payments, refunds, and dispute queues with an audit trail. |
+| Admin console | Available | `/admin` has an overview, three searchable approval queues, and read-only booking and payment views with status filters, pagination, and detail drawers. |
+| Provider administration | Available | `/admin/providers` has searchable cards and provider profiles. Admins review pending items directly, record rejection reasons, and manage account and service access. Profiles flag confirmed visits for follow-up after an account is disabled. |
+| Admin exception handling | Planned | Catalog and coverage controls, booking interventions, dispute decisions, and manual refund actions. |
 | Release checks | Planned | Booking concurrency and payment recovery tests, role-based browser flows, Docker, CI/CD, and deployment. |
 
 ## Package booking flow

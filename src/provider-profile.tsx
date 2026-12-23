@@ -137,9 +137,10 @@ function ProviderServices({ workspace }: { workspace: ProviderWorkspace }) {
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <p className="min-w-0 wrap-anywhere font-medium">{item.name}</p>
                 <StatusBadge status={statusLabels[item.approval]} />
-                {!item.active && item.approval !== "rejected" && <Badge variant="negative">Disabled</Badge>}
+                {item.disabledByAdminAt ? <Badge variant="negative">Disabled by admin</Badge>
+                  : !item.active && item.approval !== "rejected" && <Badge variant="negative">Disabled</Badge>}
               </div>
-              {item.approval !== "rejected" && <ActionForm onAction={() => setOfferingActive({ data: { serviceId: item.id, active: !item.active } })}>
+              {item.approval !== "rejected" && !item.disabledByAdminAt && <ActionForm onAction={() => setOfferingActive({ data: { serviceId: item.id, active: !item.active } })}>
                 {busy => <Button size="sm" variant={item.active ? "destructive" : "outline"} disabled={busy}
                   className={item.active ? undefined : "border-green-200 bg-green-50 text-green-800 hover:bg-green-100 hover:text-green-900 dark:border-green-800 dark:bg-green-950 dark:text-green-200 dark:hover:bg-green-900 dark:hover:text-green-100"}
                   aria-label={`${item.active ? "Disable" : "Enable"} ${item.name}`}>

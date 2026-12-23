@@ -11,6 +11,7 @@ export const user = pgTable("user", {
   image: text("image"),
   phone: text("phone"),
   role: userRole("role").default("customer").notNull(),
+  providerDisabledAt: timestamp("provider_disabled_at", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at")
     .defaultNow()

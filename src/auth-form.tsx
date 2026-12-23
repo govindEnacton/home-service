@@ -50,7 +50,7 @@ export function AuthForm({ role, signup = false, next, bookingStatus }: AuthForm
               if (role === "provider") {
                 await navigate({ to: "/provider/$view", params: { view: next ?? "overview" }, search: next === "bookings" ? { status: bookingStatus } : {}, hash: next ? hash : undefined });
               } else {
-                await navigate({ to: "/dashboard" });
+                await navigate({ to: "/admin" });
               }
             } catch (error) {
               setMessage(error instanceof Error ? error.message : "Could not connect. Try again.");

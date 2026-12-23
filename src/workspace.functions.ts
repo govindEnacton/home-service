@@ -1,32 +1,44 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getCookie, getRequestHeaders, getRequestUrl, setCookie, setResponseHeader } from "@tanstack/react-start/server";
-import { redirect } from "@tanstack/react-router";
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { getCookie, getRequestHeaders, getRequestUrl, setCookie, setResponseHeader, setResponseStatus } from "@tanstack/react-start/server";
+import { notFound, redirect } from "@tanstack/react-router";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { adminProfile, categorySuggestion, customerProfile, notification, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, servicePackage, serviceProvider, serviceRequest, slotBooking, user, visit } from "@/db/schema";
-import { auth } from "@/lib/auth";
+import { adminProfile, categorySuggestion, customerProfile, notification, providerAccessEvent, providerSetupDraft, providerAvailability, providerService, providerServiceArea, service, serviceFeedback, servicePackage, serviceProvider, serviceRequest, session, slotBooking, user, visit } from "@/db/schema";
+import { auth, getActiveSession } from "@/lib/auth";
 import { emailCustomerAuth } from "@/lib/customer-auth.server";
 import { coverage, formatProviderAddress, isAvailabilityHour, offeringSelection, phoneNumber, postalCode, setupAnswer, timeSlot } from "./provider-details";
 import { bookingGroups, providerPages, type BookingGroup, type ProviderPage } from "./provider-pages";
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 import { pinPattern, pilotPins, serviceSlugPattern } from "./storefront-catalog";
 import { findPackageSlots, listCustomerBookings, listIncomingOfferDeadlines, listProviderSlotOffers } from "./slot-booking.server";
+import { adminApprovalSearch, adminBookingSearch, adminPaymentSearch, adminProviderProfileSearch, adminProviderSearch } from "./admin-pages";
+import { readAdminBookings, readAdminOverview, readAdminPayments, readAdminProvider, readAdminProviders, readAdminReviews } from "./admin-workspace.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.uuid();
 
+async function hasAdminProfile(id: string) {
+  const [profile] = await db.select({ userId: adminProfile.userId }).from(adminProfile).where(eq(adminProfile.userId, id));
+  return Boolean(profile);
+}
+
+function denyAdminAccess(): never {
+  setResponseStatus(403);
+  throw new Error("Admin access is required.");
+}
+
 async function requireUser(role?: "customer" | "provider" | "admin", destination?: { page: ProviderPage; hash?: string; status?: BookingGroup }) {
-  const session = await auth.api.getSession({ headers: getRequestHeaders() });
+  const session = await getActiveSession(getRequestHeaders());
   if (!session && destination) {
     throw redirect({ to: "/provider/login", search: { next: destination.page, status: destination.status }, hash: destination.hash, replace: true });
   }
-  if (!session) throw redirect({ to: role === "provider" ? "/provider/login" : "/login" });
-  if (role && session.user.role !== role) throw new Response("Forbidden", { status: 403 });
-  if (session.user.role === "admin") {
-    const [profile] = await db.select({ userId: adminProfile.userId }).from(adminProfile).where(eq(adminProfile.userId, session.user.id));
-    if (!profile) throw new Response("Forbidden", { status: 403 });
+  if (!session) throw redirect({ to: role === "admin" ? "/admin/login" : role === "provider" ? "/provider/login" : "/login" });
+  if (role && session.user.role !== role) {
+    if (role === "admin") denyAdminAccess();
+    throw new Response("Forbidden", { status: 403 });
   }
+  if (session.user.role === "admin" && !(await hasAdminProfile(session.user.id))) denyAdminAccess();
   return session.user;
 }
 
@@ -43,6 +55,8 @@ function discoverableOfferings(database: Pick<typeof db, "select">, serviceId: s
     .innerJoin(user, eq(user.id, serviceProvider.userId))
     .where(and(
       eq(providerService.active, true),
+      isNull(providerService.disabledByAdminAt),
+      isNull(user.providerDisabledAt),
       eq(providerService.approval, "approved"),
       eq(serviceProvider.approval, "approved"),
       eq(providerService.serviceId, serviceId),
@@ -56,7 +70,7 @@ const indianPin = z.string().trim().regex(pinPattern, "Enter a six-digit PIN cod
 
 async function storefrontLocation() {
   setResponseHeader("Cache-Control", "private, no-store");
-  const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+  const account = (await getActiveSession(getRequestHeaders()))?.user;
   const [profile] = account?.role === "customer"
     ? await db.select({ pin: customerProfile.postalCode }).from(customerProfile).where(eq(customerProfile.userId, account.id))
     : [];
@@ -106,7 +120,7 @@ export const getPackageBookingOptions = createServerFn({ method: "GET" })
 export const saveStorefrontPin = createServerFn({ method: "POST" })
   .validator(z.object({ pin: indianPin, useGuestDefault: z.boolean().optional() }))
   .handler(async ({ data }) => {
-    const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+    const account = (await getActiveSession(getRequestHeaders()))?.user;
     if (data.useGuestDefault && (account?.role !== "customer" || getCookie(storefrontPinCookie) !== data.pin)) return;
     if (account?.role === "customer") {
       await db.insert(customerProfile).values({ userId: account.id, postalCode: data.pin })
@@ -148,12 +162,97 @@ function readInbox(accountId: string) {
     .orderBy(desc(sql`${notification.readAt} is null`), desc(notification.createdAt)).limit(30);
 }
 
+export const getAdminHeader = createServerFn({ method: "GET" }).handler(async () => {
+  setResponseHeader("Cache-Control", "private, no-store");
+  const session = await getActiveSession(getRequestHeaders());
+  if (!session) throw redirect({ to: "/admin/login" });
+  const account = session.user;
+  if (account.role === "provider") throw redirect({ to: "/provider/$view", params: { view: "overview" } });
+  if (account.role !== "admin") throw redirect({ to: "/" });
+  if (!(await hasAdminProfile(account.id))) throw notFound({ routeId: "/admin" });
+  const [inbox, [queues]] = await Promise.all([
+    readInbox(account.id),
+    db.execute<{ profiles: number; offerings: number; categories: number }>(sql`select
+      (select count(*)::int from ${serviceProvider} where ${serviceProvider.approval} = 'pending') as profiles,
+      (select count(*)::int from ${providerService} where ${providerService.approval} = 'pending' and ${providerService.active}) as offerings,
+      (select count(*)::int from ${categorySuggestion} where ${categorySuggestion.approval} = 'pending') as categories`),
+  ]);
+  return { name: account.name, inbox, queues };
+});
+
+export const getAdminOverview = createServerFn({ method: "GET" }).handler(async () => {
+  setResponseHeader("Cache-Control", "private, no-store");
+  await requireUser("admin");
+  return readAdminOverview();
+});
+
+export const getAdminReviews = createServerFn({ method: "GET" }).validator(adminApprovalSearch).handler(async ({ data }) => {
+  setResponseHeader("Cache-Control", "private, no-store");
+  await requireUser("admin");
+  return readAdminReviews(data);
+});
+
+export const getAdminBookings = createServerFn({ method: "GET" }).validator(adminBookingSearch).handler(async ({ data }) => {
+  setResponseHeader("Cache-Control", "private, no-store");
+  await requireUser("admin");
+  return readAdminBookings(data);
+});
+
+export const getAdminPayments = createServerFn({ method: "GET" }).validator(adminPaymentSearch).handler(async ({ data }) => {
+  setResponseHeader("Cache-Control", "private, no-store");
+  await requireUser("admin");
+  return readAdminPayments(data);
+});
+
+export const getAdminProviders = createServerFn({ method: "GET" }).validator(adminProviderSearch).handler(async ({ data }) => {
+  setResponseHeader("Cache-Control", "private, no-store");
+  await requireUser("admin");
+  return readAdminProviders(data);
+});
+
+export const getAdminProvider = createServerFn({ method: "GET" })
+  .validator(adminProviderProfileSearch.extend({ providerId: uuid }))
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "private, no-store");
+    await requireUser("admin");
+    return readAdminProvider(data.providerId, data);
+  });
+
+export const setAdminProviderAccess = createServerFn({ method: "POST" })
+  .validator(z.object({ providerId: uuid, serviceId: uuid.optional(), enabled: z.boolean() }))
+  .handler(async ({ data }) => {
+    const admin = await requireUser("admin");
+    await db.transaction(async (transaction) => {
+      const disabledAt = data.enabled ? null : new Date();
+      let serviceName: string | undefined;
+      if (data.serviceId) {
+        const [changed] = await transaction.update(providerService).set({ disabledByAdminAt: disabledAt })
+          .where(and(eq(providerService.providerId, data.providerId), eq(providerService.serviceId, data.serviceId),
+            eq(providerService.approval, "approved"), data.enabled ? isNotNull(providerService.disabledByAdminAt) : isNull(providerService.disabledByAdminAt)))
+          .returning({ serviceId: providerService.serviceId });
+        if (!changed) return;
+        const [offering] = await transaction.select({ name: service.name }).from(service).where(eq(service.id, changed.serviceId));
+        serviceName = offering.name;
+      } else {
+        const [changed] = await transaction.update(user).set({ providerDisabledAt: disabledAt })
+          .where(and(eq(user.id, data.providerId), eq(user.role, "provider"), data.enabled ? isNotNull(user.providerDisabledAt) : isNull(user.providerDisabledAt)))
+          .returning({ id: user.id });
+        if (!changed) return;
+        if (!data.enabled) await transaction.delete(session).where(eq(session.userId, data.providerId));
+      }
+      await transaction.insert(providerAccessEvent).values({
+        providerId: data.providerId, adminId: admin.id, serviceName, enabled: data.enabled,
+      });
+      await notify(transaction, data.providerId, `${serviceName ?? "Your provider account"} was ${data.enabled ? "enabled" : "disabled"} by an admin.`);
+    });
+  });
+
 const readCustomerProfile = (id: string) => db.select({ address: customerProfile.address, postalCode: customerProfile.postalCode })
   .from(customerProfile).where(eq(customerProfile.userId, id));
 
 async function requireCustomerPage(destination: "bookings" | "profile") {
   setResponseHeader("Cache-Control", "private, no-store");
-  const account = (await auth.api.getSession({ headers: getRequestHeaders() }))?.user;
+  const account = (await getActiveSession(getRequestHeaders()))?.user;
   if (!account) throw redirect({ to: "/login", search: { next: destination } });
   if (account.role !== "customer") throw redirect({ to: "/dashboard" });
   return account;
@@ -178,25 +277,9 @@ export const getWorkspace = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const account = await requireUser(undefined, data.providerPage ? { page: data.providerPage, hash: data.hash, status: data.status } : undefined);
     if (data.providerPage && account.role !== "provider") throw redirect({ to: "/dashboard", replace: true });
+    if (account.role === "admin") throw redirect({ to: "/admin", replace: true });
     const viewer = { name: account.name, phone: account.phone };
     const inbox = await readInbox(account.id);
-    if (account.role === "admin") {
-      const [profiles, offerings, suggestions] = await Promise.all([
-        db.select({ providerId: user.id, name: user.name, address: serviceProvider.address, phone: user.phone })
-          .from(serviceProvider).innerJoin(user, eq(user.id, serviceProvider.userId))
-          .where(eq(serviceProvider.approval, "pending")).orderBy(asc(user.name)),
-        db.select({ providerId: user.id, name: user.name, serviceId: service.id, serviceName: service.name })
-          .from(providerService).innerJoin(user, eq(user.id, providerService.providerId))
-          .innerJoin(service, eq(service.id, providerService.serviceId))
-          .where(and(eq(providerService.approval, "pending"), eq(providerService.active, true)))
-          .orderBy(asc(user.name), asc(service.name)),
-        db.select({ id: categorySuggestion.id, name: categorySuggestion.name, providerName: user.name })
-          .from(categorySuggestion).innerJoin(user, eq(user.id, categorySuggestion.providerId))
-          .where(eq(categorySuggestion.approval, "pending")).orderBy(asc(categorySuggestion.name)),
-      ]);
-      return { role: "admin" as const, viewer, profiles, offerings, suggestions, inbox };
-    }
-
     const catalog = await db.select().from(service).orderBy(asc(service.name));
     if (account.role === "provider") {
       const [profiles, areas, offerings, requests, slots, suggestions, feedback, slotOffers, incomingOffers] = await Promise.all([
@@ -204,7 +287,8 @@ export const getWorkspace = createServerFn({ method: "GET" })
           .from(serviceProvider).where(eq(serviceProvider.userId, account.id)),
         db.select({ postalCode: providerServiceArea.postalCode }).from(providerServiceArea)
           .where(eq(providerServiceArea.providerId, account.id)).orderBy(asc(providerServiceArea.postalCode)),
-        db.select({ id: service.id, name: service.name, active: providerService.active, approval: providerService.approval, reason: providerService.rejectionReason })
+        db.select({ id: service.id, name: service.name, active: providerService.active, approval: providerService.approval,
+          reason: providerService.rejectionReason, disabledByAdminAt: providerService.disabledByAdminAt })
           .from(providerService).innerJoin(service, eq(service.id, providerService.serviceId))
           .where(eq(providerService.providerId, account.id)).orderBy(asc(service.name)),
         requestsFor(account.id, true),
@@ -397,7 +481,7 @@ export const submitRequest = createServerFn({ method: "POST" })
       if (existing) return existing;
 
       const [offering] = await discoverableOfferings(transaction, job.serviceId, job.postalCode, job.providerId)
-        .for("share", { of: [providerService, serviceProvider, providerServiceArea] });
+        .for("share", { of: [providerService, serviceProvider, providerServiceArea, user] });
       if (!offering) throw new Error("This provider is no longer available for that service and postal code.");
 
       await transaction.update(user).set({ name, phone }).where(eq(user.id, customer.id));
@@ -529,7 +613,7 @@ export const setOfferingActive = createServerFn({ method: "POST" })
     await db.transaction(async (transaction) => {
       const [updated] = await transaction.update(providerService).set({ active: data.active })
         .where(and(eq(providerService.providerId, provider.id), eq(providerService.serviceId, data.serviceId),
-          ne(providerService.approval, "rejected"), ne(providerService.active, data.active)))
+          isNull(providerService.disabledByAdminAt), ne(providerService.approval, "rejected"), ne(providerService.active, data.active)))
         .returning({ approval: providerService.approval });
       if (data.active && updated?.approval === "pending") await notifyAdmin(transaction, "A service offering is ready for review.");
     });

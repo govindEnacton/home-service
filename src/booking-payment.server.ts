@@ -2,7 +2,7 @@ import { and, asc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { bookingPayment, serviceRequest, slotBooking, visit } from "@/db/schema";
 import { createGatewayOrder, createGatewayRefund, fetchGatewayPayment, fetchGatewayRefund, fetchOrderPayments, razorpayTestKeys, validSignature, type RazorpayPayment } from "./razorpay.server";
-import { notify, notifyAdmin } from "./workflow.server";
+import { notify, notifyAdmin, providerAccountEnabled } from "./workflow.server";
 
 const minute = 60_000;
 const recoveryWindow = 7 * 24 * 60 * minute;
@@ -15,9 +15,10 @@ export async function startBookingPayment(customerId: string, id: string) {
     const [booking] = await transaction.select().from(slotBooking)
       .where(and(eq(slotBooking.id, id), eq(slotBooking.customerId, customerId))).for("update");
     if (!booking?.requestId || booking.cancelledAt) throw new Error("There is no held slot for this booking.");
-    const [hold] = await transaction.select({ id: visit.id }).from(visit).where(and(eq(visit.requestId, booking.requestId),
+    const [hold] = await transaction.select({ providerId: visit.providerId }).from(visit).where(and(eq(visit.requestId, booking.requestId),
       isNull(visit.releasedAt), isNull(visit.confirmedAt), gt(visit.holdUntil, sql`clock_timestamp()`))).for("update");
     if (!hold) throw new Error("Your slot hold expired. Choose another time.");
+    if (!(await providerAccountEnabled(transaction, hold.providerId))) throw new Error("This provider is unavailable. Choose another time.");
     const [existing] = await transaction.select().from(bookingPayment).where(eq(bookingPayment.bookingId, id));
     if (existing) {
       if (existing.status === "pending" && existing.orderId) return { amount: existing.amount, orderId: existing.orderId };
@@ -64,7 +65,10 @@ async function settleCapture(id: string, payment: RazorpayPayment) {
       await notifyAdmin(transaction, `A booking payment was partially refunded in Razorpay. Reference ${checkoutReceipt(id)}.`);
       return;
     }
+    const [request] = await transaction.select({ providerId: serviceRequest.providerId }).from(serviceRequest)
+      .where(eq(serviceRequest.id, booking.requestId));
     const [confirmed] = payment.amount_refunded === 0 && payment.status === "captured" && !booking.cancelledAt
+      && request && await providerAccountEnabled(transaction, request.providerId)
       ? await transaction.update(visit).set({ confirmedAt: sql`clock_timestamp()` }).where(and(eq(visit.requestId, booking.requestId),
         isNull(visit.releasedAt), isNull(visit.confirmedAt), gt(visit.holdUntil, sql`clock_timestamp()`))).returning({ providerId: visit.providerId })
       : [];

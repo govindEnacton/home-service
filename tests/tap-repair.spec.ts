@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
+import { signInAdmin } from "./support/admin-auth";
 import { receivedCode, requestCode, submitCode } from "./support/customer-auth";
 
 const pin = "395007";
@@ -290,14 +291,15 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
   }
 });
 
-test("catalog packages use their own duration, date slots, and price with live offer counts", async ({ browser }, testInfo) => {
-  test.setTimeout(75_000);
+test("catalog packages match eligible providers and admins can manage provider access", async ({ browser, request }, testInfo) => {
+  test.setTimeout(120_000);
   const url = process.env.TEST_DATABASE_URL;
   if (!url || url === process.env.DATABASE_URL) throw new Error("Use an isolated test database.");
   const database = postgres(url, { prepare: false });
   const token = randomUUID();
   const slug = `cleaning-test-${token}`;
   const providerEmail = `clean-provider-${token}@example.test`;
+  const otherEmail = `clean-other-${token}@example.test`;
   const startsAt = new Date(Date.now() + 3 * 86_400_000);
   startsAt.setUTCHours(4, 30, 0, 0);
   const usedDays = new Set((await database`select distinct (a.starts_at at time zone 'Asia/Kolkata')::date::text as day
@@ -312,31 +314,40 @@ test("catalog packages use their own duration, date slots, and price with live o
   const shortSlot = new Date(startsAt.getTime() + 2 * 3_600_000);
   const endsAt = (start: Date, duration: number) => new Date(start.getTime() + duration * 60_000);
   const provider = await browser.newPage();
+  const other = await browser.newPage();
   const customer = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  const admin = await browser.newPage();
 
   try {
-    await provider.setExtraHTTPHeaders({ "x-forwarded-for": "10.71.5.3" });
-    await provider.goto("/provider/signup");
-    await provider.getByLabel("Name", { exact: true }).fill("Cleaning provider");
-    await provider.getByLabel("Email", { exact: true }).fill(providerEmail);
-    await provider.getByLabel("Password", { exact: true }).fill("pilot-test-password");
-    await provider.getByRole("button", { name: "Create account" }).click();
-    await expect(provider).toHaveURL(/\/provider\/overview$/);
+    await Promise.all([provider, other].map(async (page, index) => {
+      await page.setExtraHTTPHeaders({ "x-forwarded-for": `10.71.5.${index + 3}` });
+      await page.goto("/provider/signup");
+      await page.getByLabel("Name", { exact: true }).fill(`Cleaning provider ${index + 1}`);
+      await page.getByLabel("Email", { exact: true }).fill(index ? otherEmail : providerEmail);
+      await page.getByLabel("Password", { exact: true }).fill("pilot-test-password");
+      await page.getByRole("button", { name: "Create account" }).click();
+      await expect(page).toHaveURL(/\/provider\/overview$/);
+    }));
     const [account] = await database`select id from "user" where email = ${providerEmail}`;
+    const [otherAccount] = await database`select id from "user" where email = ${otherEmail}`;
     await database.begin(async (tx) => {
       const [cleaning] = await tx`select id from service where name = 'Cleaning'`;
       await tx`insert into service_package (slug, service_id, name, description, minutes, test_amount)
         values (${slug}, ${cleaning.id}, 'Test upholstery cleaning', 'Clean one fabric chair.', 60, 54900)`;
-      await tx`insert into service_provider (user_id, approval) values (${account.id}, 'approved')`;
-      await tx`insert into provider_service (provider_id, service_id, approval) values (${account.id}, ${cleaning.id}, 'approved')`;
-      await tx`insert into provider_service_area (provider_id, postal_code) values (${account.id}, ${pin})`;
+      await tx`insert into service_provider (user_id, approval) values (${account.id}, 'approved'), (${otherAccount.id}, 'approved')`;
+      await tx`insert into provider_service (provider_id, service_id, approval)
+        values (${account.id}, ${cleaning.id}, 'approved'), (${otherAccount.id}, ${cleaning.id}, 'approved')`;
+      await tx`insert into provider_service_area (provider_id, postal_code) values (${account.id}, ${pin}), (${otherAccount.id}, ${pin})`;
       await tx`insert into provider_availability (provider_id, starts_at, ends_at) values
         (${account.id}, ${startsAt}, ${endsAt(startsAt, 60)}),
         (${account.id}, ${shortSlot}, ${endsAt(shortSlot, 45)}),
-        (${account.id}, ${secondDay}, ${endsAt(secondDay, 60)})`;
+        (${account.id}, ${secondDay}, ${endsAt(secondDay, 60)}),
+        (${otherAccount.id}, ${startsAt}, ${endsAt(startsAt, 60)})`;
     });
     await provider.goto("/provider/feedback");
+    await other.goto("/provider/incoming-requests");
     const incoming = provider.getByRole("navigation", { name: "Provider navigation" }).getByRole("link", { name: "Incoming requests", exact: true });
+    const otherIncoming = other.getByRole("navigation", { name: "Provider navigation" }).getByRole("link", { name: "Incoming requests", exact: true });
     await expect(incoming.getByText("1", { exact: true })).toHaveCount(0);
     await customer.goto(`/book/service/${slug}?pin=${pin}`);
     await expect(customer.getByRole("heading", { name: "Book Test upholstery cleaning" })).toBeVisible();
@@ -354,18 +365,109 @@ test("catalog packages use their own duration, date slots, and price with live o
     await expect(incoming.getByText("1", { exact: true })).toBeVisible();
     await incoming.click();
     const offer = provider.locator(`#offer-${id}`);
+    const otherOffer = other.locator(`#offer-${id}`);
     await expect(offer.getByRole("heading", { name: "Test upholstery cleaning" })).toBeVisible();
+    await expect(otherOffer).toBeVisible();
+    await expect(otherIncoming.getByText("1", { exact: true })).toBeVisible();
     await offer.getByRole("button", { name: "Accept offer" }).click();
     await expect(incoming.getByText("1", { exact: true })).toHaveCount(0);
+    await expect(otherOffer).toHaveCount(0);
+    await expect(otherIncoming.getByText("1", { exact: true })).toHaveCount(0);
+    await expect(other).toHaveURL(/\/provider\/incoming-requests$/);
     const order = await openTestCheckout(customer, "₹549");
     await captureTestPayment(customer, order);
     await expect(customer.getByText("Visit confirmed", { exact: true })).toBeVisible();
-    const [booking] = await database`select b.package_slug, b.duration_minutes, p.amount, p.status from slot_booking b join booking_payment p on p.booking_id = b.id where b.id = ${id}`;
-    expect(booking).toEqual({ package_slug: slug, duration_minutes: 60, amount: 54900, status: "paid" });
+    const [booking] = await database`select b.package_slug, b.duration_minutes, p.amount, p.status, r.provider_id
+      from slot_booking b join booking_payment p on p.booking_id = b.id join service_request r on r.id = b.request_id where b.id = ${id}`;
+    expect(booking).toEqual({ package_slug: slug, duration_minutes: 60, amount: 54900, status: "paid", provider_id: account.id });
     await customer.getByRole("link", { name: "My bookings" }).click();
     await expect(customer.getByRole("heading", { name: "Test upholstery cleaning", exact: true })).toBeVisible();
+    await customer.goto("/admin/payments");
+    await expect(customer).toHaveURL(/\/$/);
+    await expect(customer.getByRole("table", { name: "Payments" })).toHaveCount(0);
+    await admin.goto("/admin/payments");
+    await expect(admin).toHaveURL(/\/admin\/login$/);
+    await signInAdmin(admin, request);
+    await admin.screenshot({ path: testInfo.outputPath("admin-overview.png") });
+    await admin.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Payments" }).click();
+    await admin.getByLabel("Status", { exact: true }).selectOption("paid");
+    await admin.getByRole("searchbox").fill(order);
+    await admin.getByRole("button", { name: "Search", exact: true }).click();
+    const transaction = admin.getByRole("row").filter({ hasText: order });
+    await expect(transaction.getByText("Paid", { exact: true })).toBeVisible();
+    await transaction.getByRole("link", { name: "View", exact: true }).click();
+    let details = admin.getByRole("dialog", { name: "Test upholstery cleaning" });
+    await expect(details.getByText("₹549", { exact: true })).toBeVisible();
+    await details.getByRole("link", { name: "View booking" }).click();
+    details = admin.getByRole("dialog", { name: "Test upholstery cleaning" });
+    await expect(details.getByText("Cleaning provider 1", { exact: true })).toBeVisible();
+    await expect(details.getByText("14 Workshop Lane, Surat", { exact: true })).toBeVisible();
+    await admin.screenshot({ path: testInfo.outputPath("admin-booking.png") });
+    await admin.setViewportSize({ width: 360, height: 800 });
+    await details.getByRole("button", { name: "Close", exact: true }).click();
+    await admin.getByRole("button", { name: "Toggle admin navigation" }).click();
+    await admin.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Overview" }).click();
+    await expect(admin.getByRole("heading", { name: "Overview" })).toBeVisible();
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+    await admin.screenshot({ path: testInfo.outputPath("admin-overview-mobile.png") });
+    await admin.getByRole("button", { name: "Toggle admin navigation" }).click();
+    await admin.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Providers" }).click();
+    await admin.getByRole("searchbox").fill(providerEmail);
+    await admin.getByRole("button", { name: "Search", exact: true }).click();
+    const card = admin.getByRole("list", { name: "Providers" }).getByRole("listitem").filter({ hasText: providerEmail });
+    await expect(card.getByRole("heading", { name: "Cleaning provider 1" })).toBeVisible();
+    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+    await admin.screenshot({ path: testInfo.outputPath("admin-provider-cards-mobile.png"), animations: "disabled" });
+    await card.getByRole("link", { name: "View profile" }).click();
+    await expect(admin.getByRole("heading", { name: "Cleaning provider 1", level: 1 })).toBeVisible();
+    await expect(admin.getByText(pin, { exact: true })).toBeVisible();
+    await admin.setViewportSize({ width: 1280, height: 820 });
+    await admin.screenshot({ path: testInfo.outputPath("admin-provider-profile.png"), animations: "disabled" });
+    const sections = admin.getByRole("navigation", { name: "Provider profile sections" });
+    await sections.getByRole("link", { name: "Availability" }).click();
+    await expect(admin.getByRole("list", { name: "Upcoming availability" }).getByText("Reserved")).toBeVisible();
+    await sections.getByRole("link", { name: "Feedback" }).click();
+    await expect(admin.getByText("No feedback", { exact: true })).toBeVisible();
+    await sections.getByRole("link", { name: "Services" }).click();
+    const service = admin.getByRole("listitem").filter({ has: admin.getByRole("heading", { name: "Cleaning", exact: true }) });
+    await service.getByRole("button", { name: "Disable service" }).click();
+    await admin.getByRole("dialog").getByRole("button", { name: "Disable service" }).click();
+    await expect(service.getByText("Disabled by admin")).toBeVisible();
+    await provider.goto("/provider/profile#offerings");
+    await expect(provider.getByText("Disabled by admin", { exact: true })).toBeVisible();
+    await expect(provider.getByRole("button", { name: "Enable Cleaning" })).toHaveCount(0);
+    await customer.goto(`/book/service/${slug}?pin=${pin}`);
+    await expect(customer.getByRole("heading", { name: "Book Test upholstery cleaning" })).toBeVisible();
+    await expect(customer.getByLabel("Visit date").locator(`option[value="${slotDate.format(secondDay)}"]`)).toHaveCount(0);
+    await service.getByRole("button", { name: "Enable service" }).click();
+    await admin.getByRole("dialog").getByRole("button", { name: "Enable service" }).click();
+    await expect(service.getByRole("button", { name: "Disable service" })).toBeEnabled();
+    await customer.reload();
+    await customer.getByLabel("Visit date").selectOption(slotDate.format(secondDay));
+    await expect(customer.getByRole("button", { name: slotFormatter.format(secondDay), exact: true })).toBeVisible();
+    await admin.getByRole("button", { name: "Disable account" }).click();
+    const suspend = admin.getByRole("dialog", { name: "Disable Cleaning provider 1?" });
+    await expect(suspend.getByText(/1 confirmed or in-progress visit will need follow-up/)).toBeVisible();
+    await suspend.getByRole("button", { name: "Disable account" }).click();
+    await expect(admin.getByText("Account disabled")).toBeVisible();
+    await provider.goto("/provider/overview");
+    await expect(provider).toHaveURL(/\/provider\/login/);
+    await provider.getByLabel("Email", { exact: true }).fill(providerEmail);
+    await provider.getByLabel("Password", { exact: true }).fill("pilot-test-password");
+    await provider.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(provider.getByText(/Your provider account is disabled/)).toBeVisible();
+    await sections.getByRole("link", { name: "Bookings" }).click();
+    await expect(admin.getByRole("list", { name: "Provider bookings" }).getByText("Visit confirmed")).toBeVisible();
+    await sections.getByRole("link", { name: "Activity" }).click();
+    await expect(admin.getByText("Provider account disabled", { exact: true })).toBeVisible();
+    await expect(admin.getByText("Cleaning disabled", { exact: true })).toBeVisible();
+    await admin.getByRole("button", { name: "Enable account" }).click();
+    await admin.getByRole("dialog").getByRole("button", { name: "Enable account" }).click();
+    await expect(admin.getByText("Provider account enabled", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await provider.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(provider).toHaveURL(/\/provider\/overview$/);
   } finally {
-    await Promise.all([provider.close(), customer.close()]);
+    await Promise.all([provider.close(), other.close(), customer.close(), admin.close()]);
     await database.end({ timeout: 2 });
   }
 });

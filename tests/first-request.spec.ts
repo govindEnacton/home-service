@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { requestCode, submitCode } from "./support/customer-auth";
+import { signInAdmin } from "./support/admin-auth";
 import { randomInt } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import postgres from "postgres";
 import { expect as playwrightExpect, test, type APIRequestContext, type Page, type Route } from "@playwright/test";
 
@@ -162,20 +162,18 @@ async function selectScheduleDay(page: Page, daysAhead: number) {
   await expect(day).toHaveAttribute("aria-pressed", "true");
 }
 
-async function signInAdmin(page: Page, request: APIRequestContext) {
-  const email = "workspace-admin@example.test";
-  const headers = deviceHeaders();
-  await page.setExtraHTTPHeaders(headers);
-  await request.post("/api/auth/sign-up/email", { headers, data: { name: "Test Admin", email, password, role: "provider" }, timeout: 20_000 });
-  execFileSync("bun", ["scripts/provision-admin.ts", email], {
-    env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL },
-    timeout: 15_000,
-  });
-  await page.goto("/admin/login");
-  await page.getByLabel("Email", { exact: true }).fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Provider approvals" })).toBeVisible({ timeout: 15_000 });
+async function adminQueue(page: Page, queue: "Provider profiles" | "Service offerings" | "Category suggestions") {
+  const tabs = page.getByRole("navigation", { name: "Approval queues" });
+  if (!(await tabs.isVisible())) await page.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Approvals" }).click();
+  await tabs.getByRole("link", { name: queue }).click();
+  return page.getByRole("table", { name: queue });
+}
+
+async function openRejection(page: Page, row: ReturnType<Page["getByRole"]>) {
+  await row.getByRole("button", { name: "Reject", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  return dialog;
 }
 
 test("a customer and provider book, start, and complete a visit with live updates", async ({ browser, request }) => {
@@ -245,10 +243,12 @@ test("a customer and provider book, start, and complete a visit with live update
   await expect(customer.getByText(providerName, { exact: true })).toHaveCount(0);
 
   await signInAdmin(admin, request);
-  await admin.locator("#profiles li").filter({ hasText: providerName }).getByRole("button", { name: "Approve profile" }).click();
-  await expect(admin.locator("#profiles").getByText(providerName, { exact: true })).toHaveCount(0);
-  await admin.locator("#offerings li").filter({ hasText: providerName }).getByRole("button", { name: "Approve offering" }).click();
-  await expect(admin.locator("#offerings").getByText(`Plumbing · ${providerName}`, { exact: true })).toHaveCount(0);
+  const profileReview = (await adminQueue(admin, "Provider profiles")).getByRole("row").filter({ hasText: providerName });
+  await profileReview.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(profileReview).toHaveCount(0);
+  const offeringReview = (await adminQueue(admin, "Service offerings")).getByRole("row").filter({ hasText: providerName });
+  await offeringReview.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(offeringReview).toHaveCount(0);
 
   await customer.reload();
   const match = customer.locator("#discovery li").filter({ hasText: providerName });
@@ -378,11 +378,12 @@ test("a customer and provider book, start, and complete a visit with live update
   await customer.getByRole("dialog", { name: "Notifications" }).getByRole("button", { name: "Close", exact: true }).click();
 
   const categoryName = `Appliance repair ${suffix}`;
+  const categories = await adminQueue(admin, "Category suggestions");
   await provider.goto("/provider/profile#offerings");
   await provider.getByLabel("New category name").fill(categoryName);
   await provider.getByRole("button", { name: "Request new service" }).click();
-  const suggestion = admin.locator("#categories li").filter({ hasText: categoryName });
-  await suggestion.getByRole("button", { name: "Approve category" }).click();
+  const suggestion = categories.getByRole("row").filter({ hasText: categoryName });
+  await suggestion.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(provider.locator("#categories").getByText("Approved", { exact: true })).toBeVisible();
 
   await provider.goto("/provider/requests");
@@ -534,34 +535,41 @@ test("an open admin dashboard receives submissions and providers can resubmit re
   const id = Date.now();
   const name = `Provider review ${id}`;
   await signInAdmin(admin, request);
+  const profiles = await adminQueue(admin, "Provider profiles");
   await signUpProvider(provider, name, `review-${id}@example.test`);
   await onboardProvider(provider, "1 Original Provider Road", "Cleaning");
   await provider.getByRole("link", { name: "Profile", exact: true }).click();
 
-  const profile = admin.locator("#profiles li").filter({ hasText: name });
-  await expect(profile).toBeVisible();
-  await profile.getByLabel("Reason for rejection").fill("Update the address to your current office.");
-  await profile.getByRole("button", { name: "Reject", exact: true }).click();
+  const profile = profiles.getByRole("row").filter({ hasText: name });
+  let review = await openRejection(admin, profile);
+  await review.getByLabel("Reason for rejection").fill("   ");
+  await review.getByRole("button", { name: "Confirm rejection", exact: true }).click();
+  await expect(review.getByText("Enter a reason for rejecting this item.")).toBeVisible();
+  await review.getByLabel("Reason for rejection").fill("Update the address to your current office.");
+  await review.getByRole("button", { name: "Confirm rejection", exact: true }).click();
   await expect(provider.getByText("Update the address to your current office.")).toBeVisible();
   await provider.getByRole("button", { name: "Edit address" }).click();
   await provider.getByLabel("Profile address").fill("2 Updated Provider Road");
   await provider.getByRole("button", { name: "Save profile" }).click();
-  await expect(profile.getByText("2 Updated Provider Road")).toBeVisible();
+  await profile.getByRole("link", { name: "View profile" }).click();
+  await expect(admin.getByText("2 Updated Provider Road", { exact: true })).toBeVisible();
   const addressEditor = provider.getByRole("dialog", { name: "Business address and coverage" });
   await expect(addressEditor.getByText("Profile saved.", { exact: true })).toBeVisible();
   await addressEditor.getByRole("button", { name: "Close" }).click();
   await expect(provider.getByText("2 Updated Provider Road", { exact: true })).toBeVisible();
-  await profile.getByRole("button", { name: "Approve profile" }).click();
+  await adminQueue(admin, "Provider profiles");
+  await profile.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(profile).toHaveCount(0);
 
   const submitOffering = async () => {
     await provider.locator("#offerings").getByLabel("Service", { exact: true }).selectOption({ label: "Cleaning" });
     await provider.getByRole("button", { name: "Add existing service" }).click();
   };
   await provider.getByRole("link", { name: "Profile", exact: true }).click();
-  const offering = admin.locator("#offerings li").filter({ hasText: `Cleaning · ${name}` });
-  await expect(offering).toBeVisible();
-  await offering.getByLabel("Reason for rejection").fill("Check the service details before resubmitting.");
-  await offering.getByRole("button", { name: "Reject", exact: true }).click();
+  const offering = (await adminQueue(admin, "Service offerings")).getByRole("row").filter({ hasText: name }).filter({ hasText: "Cleaning" });
+  review = await openRejection(admin, offering);
+  await review.getByLabel("Reason for rejection").fill("Check the service details before resubmitting.");
+  await review.getByRole("button", { name: "Confirm rejection", exact: true }).click();
   await expect(offering).toHaveCount(0);
   const rejectedService = provider.locator("#offerings li").filter({ hasText: "Cleaning" });
   await expect(rejectedService.getByText("Rejected", { exact: true })).toBeVisible();
@@ -570,7 +578,7 @@ test("an open admin dashboard receives submissions and providers can resubmit re
   const cleaning = provider.locator("#offerings li").filter({ hasText: "Cleaning" });
   await expect(cleaning.getByText("Pending", { exact: true })).toBeVisible();
   await expect(offering).toBeVisible();
-  await offering.getByRole("button", { name: "Approve offering" }).click();
+  await offering.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(offering).toHaveCount(0);
   await expect(cleaning.getByText("Approved", { exact: true })).toBeVisible();
 });
@@ -663,19 +671,20 @@ test("a provider can submit multiple services and a category suggestion from a p
   const admin = await browser.newPage();
   try {
     await signInAdmin(admin, request);
-    const review = admin.locator("#categories li").filter({ hasText: suggestion });
+    const row = (await adminQueue(admin, "Category suggestions")).getByRole("row").filter({ hasText: suggestion });
+    const review = await openRejection(admin, row);
     await review.getByLabel("Reason for rejection").fill("Describe the category more clearly.");
-    await review.getByRole("button", { name: "Reject", exact: true }).click();
+    await review.getByRole("button", { name: "Confirm rejection", exact: true }).click();
     const rejectedRequest = page.locator("#categories li").filter({ hasText: suggestion });
     await expect(rejectedRequest.getByText("Rejected", { exact: true })).toBeVisible();
     await expect(rejectedRequest.getByText("Reason · Describe the category more clearly.")).toBeVisible();
     await expect(page.locator("#offerings li").filter({ hasText: suggestion })).toHaveCount(0);
     await page.getByLabel("New category name").fill(suggestion);
     await page.getByRole("button", { name: "Request new service" }).click();
-    await review.getByRole("button", { name: "Approve category" }).click();
+    await row.getByRole("button", { name: "Accept", exact: true }).click();
     const offering = page.locator("#offerings li").filter({ hasText: suggestion });
     await expect(offering.getByText("Approved", { exact: true })).toBeVisible();
-    await expect(admin.locator("#offerings li").filter({ hasText: suggestion })).toHaveCount(0);
+    await expect((await adminQueue(admin, "Service offerings")).getByRole("row").filter({ hasText: suggestion })).toHaveCount(0);
     await offering.getByRole("button", { name: `Disable ${suggestion}` }).click();
     await expect(offering.getByText("Disabled", { exact: true })).toBeVisible();
     await offering.getByRole("button", { name: `Enable ${suggestion}` }).click();

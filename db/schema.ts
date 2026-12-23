@@ -123,6 +123,7 @@ export const providerService = pgTable(
       .notNull()
       .references(() => service.id, { onDelete: "cascade" }),
     active: boolean("active").default(true).notNull(),
+    disabledByAdminAt: timestamp("disabled_by_admin_at", { withTimezone: true }),
     approval: approvalStatus("approval").default("pending").notNull(),
     reviewedBy: uuid("reviewed_by").references(() => user.id),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
@@ -135,6 +136,15 @@ export const providerService = pgTable(
 );
 
 export const availabilityStatus = pgEnum("availability_status", ["available", "busy", "unavailable"]);
+
+export const providerAccessEvent = pgTable("provider_access_event", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  providerId: uuid("provider_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  adminId: uuid("admin_id").notNull().references(() => user.id),
+  serviceName: text("service_name"),
+  enabled: boolean("enabled").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index().on(table.providerId, table.createdAt)]);
 
 export const providerAvailability = pgTable(
   "provider_availability",

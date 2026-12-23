@@ -25,7 +25,7 @@ const emailCodes = emailOTP({
 });
 
 async function findAccount(value: string, by: "id" | "email") {
-  const [account] = await db.select({ role: user.role }).from(user).where(eq(user[by], value));
+  const [account] = await db.select({ role: user.role, providerDisabledAt: user.providerDisabledAt }).from(user).where(eq(user[by], value));
   return account;
 }
 
@@ -78,6 +78,7 @@ export const auth = betterAuth({
     additionalFields: {
       phone: { type: "string", required: false },
       role: { type: userRole.enumValues, defaultValue: "customer" },
+      providerDisabledAt: { type: "date", required: false, input: false },
     },
   },
   databaseHooks: {
@@ -93,8 +94,11 @@ export const auth = betterAuth({
     session: {
       create: {
         before: async (session, context) => {
-          if (context?.path !== passwordPath && context?.path !== verifyCodePath) return;
           const account = await findAccount(session.userId, "id");
+          if (account?.role === "provider" && account.providerDisabledAt) {
+            throw new APIError("FORBIDDEN", { message: "Your provider account is disabled. Contact support for help." });
+          }
+          if (context?.path !== passwordPath && context?.path !== verifyCodePath) return;
           const role = context.headers?.get(loginRoleHeader);
           if (context.path === verifyCodePath && account?.role !== "customer") {
             throw new APIError("FORBIDDEN");
@@ -123,7 +127,7 @@ export const auth = betterAuth({
       },
       update: {
         before: async (user, context) => {
-          if ("role" in user) {
+          if ("role" in user || "providerDisabledAt" in user) {
             throw new APIError("FORBIDDEN", { message: "Account type cannot be changed." });
           }
           if (context?.path === "/verify-email" && typeof user.email === "string") {
@@ -144,3 +148,8 @@ export const auth = betterAuth({
     },
   },
 });
+
+export async function getActiveSession(headers: Headers) {
+  const session = await auth.api.getSession({ headers });
+  return session?.user.role === "provider" && session.user.providerDisabledAt ? null : session;
+}

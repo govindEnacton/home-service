@@ -17,9 +17,11 @@ function openings(database: Pick<typeof db, "select">, serviceId: string, minute
     .innerJoin(serviceProvider, eq(serviceProvider.userId, providerAvailability.providerId))
     .innerJoin(providerService, eq(providerService.providerId, serviceProvider.userId))
     .innerJoin(providerServiceArea, eq(providerServiceArea.providerId, serviceProvider.userId))
+    .innerJoin(user, eq(user.id, serviceProvider.userId))
     .where(and(
       eq(providerService.serviceId, serviceId), eq(providerServiceArea.postalCode, pin),
       eq(serviceProvider.approval, "approved"), eq(providerService.approval, "approved"), eq(providerService.active, true),
+      isNull(providerService.disabledByAdminAt), isNull(user.providerDisabledAt),
       eq(providerAvailability.status, "available"),
       gt(providerAvailability.startsAt, new Date(now.getTime() + (providerId ? 0 : searchMs + checkoutMs))),
       lte(providerAvailability.startsAt, new Date(now.getTime() + windowMs)),
@@ -52,7 +54,7 @@ export async function createPackageBooking(customerId: string, input: {
     if (!selected?.testAmount) throw new Error("Booking is unavailable for this service.");
     const now = new Date();
     const candidates = await openings(transaction, selected.serviceId, selected.minutes, input.pin, now, startsAt)
-      .orderBy(asc(providerAvailability.providerId)).limit(3);
+      .orderBy(asc(providerAvailability.providerId)).limit(3).for("share", { of: [providerService, user] });
     if (!candidates.length) throw new Error("That time is no longer available. Choose another slot.");
 
     await transaction.update(user).set({ name: input.name, phone: input.phone }).where(eq(user.id, customerId));
@@ -69,18 +71,20 @@ export async function createPackageBooking(customerId: string, input: {
   });
 }
 
-function customerSlotBookings(customerId: string, id?: string) {
-  return db.select({
-    id: slotBooking.id, startsAt: slotBooking.startsAt, postalCode: slotBooking.postalCode, packageSlug: slotBooking.packageSlug,
-    packageName: sql<string>`${servicePackage.name}`.as("package_name"), quotedAmount: slotBooking.quotedAmount,
-    status: sql<SlotBookingStatus>`case
+export const packageBookingStatus = sql<SlotBookingStatus>`case
       when ${slotBooking.cancelledAt} is not null then 'cancelled'
       when ${visit.confirmedAt} is not null and ${visit.releasedAt} is null then
         case when ${visit.endedAt} is not null then 'completed' when ${visit.startedAt} is not null then 'in_progress' else 'confirmed' end
       when ${slotBooking.requestId} is not null then
         case when ${visit.releasedAt} is null and ${visit.holdUntil} > now() then 'awaiting_payment' else 'hold_expired' end
       when ${slotBooking.expiredAt} is not null or ${slotBooking.responseDeadline} <= now() then 'unmatched'
-      else 'searching' end`.as("booking_status"),
+      else 'searching' end`;
+
+function customerSlotBookings(customerId: string, id?: string) {
+  return db.select({
+    id: slotBooking.id, startsAt: slotBooking.startsAt, postalCode: slotBooking.postalCode, packageSlug: slotBooking.packageSlug,
+    packageName: sql<string>`${servicePackage.name}`.as("package_name"), quotedAmount: slotBooking.quotedAmount,
+    status: packageBookingStatus.as("booking_status"),
     address: slotBooking.address,
     responseDeadline: slotBooking.responseDeadline, expiredAt: slotBooking.expiredAt, cancelledAt: slotBooking.cancelledAt,
     requestId: slotBooking.requestId, holdUntil: visit.holdUntil, releasedAt: visit.releasedAt, confirmedAt: visit.confirmedAt, provider: user.name,
@@ -142,11 +146,13 @@ export async function leaveSlotBookingFeedback(customerId: string, { id, rating,
 
 const incomingOffer = and(isNull(slotBooking.requestId), isNull(slotBooking.cancelledAt), isNull(slotBooking.expiredAt), gt(slotBooking.responseDeadline, sql`now()`));
 const openOffersFor = (providerId: string) => and(eq(slotBookingOffer.providerId, providerId), isNull(slotBookingOffer.declinedAt));
+const notDisabledOffer = sql`not exists (select 1 from provider_service ps where ps.provider_id = ${slotBookingOffer.providerId}
+  and ps.service_id = ${slotBooking.serviceId} and ps.disabled_by_admin_at is not null)`;
 
 export function listIncomingOfferDeadlines(providerId: string) {
   return db.select({ deadline: slotBooking.responseDeadline }).from(slotBookingOffer)
     .innerJoin(slotBooking, eq(slotBookingOffer.bookingId, slotBooking.id))
-    .where(and(openOffersFor(providerId), incomingOffer));
+    .where(and(openOffersFor(providerId), incomingOffer, notDisabledOffer));
 }
 
 export function listProviderSlotOffers(providerId: string) {
@@ -161,7 +167,7 @@ export function listProviderSlotOffers(providerId: string) {
     .leftJoin(visit, eq(visit.requestId, slotBooking.requestId))
     .leftJoin(bookingPayment, eq(bookingPayment.bookingId, slotBooking.id))
     .where(and(openOffersFor(providerId), or(
-      incomingOffer,
+      and(incomingOffer, notDisabledOffer),
       and(eq(visit.providerId, providerId), or(isNotNull(slotBooking.cancelledAt),
         and(isNull(visit.releasedAt), or(isNotNull(visit.confirmedAt), gt(visit.holdUntil, sql`now()`))))),
     )))
@@ -169,20 +175,19 @@ export function listProviderSlotOffers(providerId: string) {
 }
 
 export async function respondToSlotOffer(providerId: string, id: string, decision: "accept" | "decline") {
-  await db.transaction(async (transaction) => {
+  return db.transaction(async (transaction) => {
     const [booking] = await transaction.select().from(slotBooking).where(eq(slotBooking.id, id)).for("update");
     const [offer] = await transaction.select().from(slotBookingOffer)
       .where(and(eq(slotBookingOffer.bookingId, id), eq(slotBookingOffer.providerId, providerId)));
     if (!booking || !offer) throw new Error("This offer is unavailable.");
-    if (decision === "decline" && offer.declinedAt) return;
-    if (decision === "accept" && booking.requestId) {
+    if (booking.requestId) {
       const [accepted] = await transaction.select({ providerId: serviceRequest.providerId }).from(serviceRequest)
         .where(eq(serviceRequest.id, booking.requestId));
-      if (accepted?.providerId === providerId && !booking.cancelledAt) return;
+      return { accepted: decision === "accept" && accepted?.providerId === providerId && !booking.cancelledAt };
     }
     const now = new Date();
-    if (booking.requestId || booking.expiredAt || booking.cancelledAt || offer.declinedAt || booking.responseDeadline <= now) {
-      throw new Error("This offer is no longer available.");
+    if (booking.expiredAt || booking.cancelledAt || offer.declinedAt || booking.responseDeadline <= now) {
+      return { accepted: false };
     }
     if (decision === "decline") {
       await transaction.update(slotBookingOffer).set({ declinedAt: now })
@@ -193,11 +198,11 @@ export async function respondToSlotOffer(providerId: string, id: string, decisio
         await transaction.update(slotBooking).set({ expiredAt: now }).where(eq(slotBooking.id, id));
         await notify(transaction, booking.customerId, "No provider accepted your requested slot. Choose another time.");
       }
-      return;
+      return { accepted: false };
     }
 
     const [slot] = await openings(transaction, booking.serviceId, booking.durationMinutes, booking.postalCode, now, booking.startsAt, providerId)
-      .for("share", { of: [serviceProvider, providerService, providerServiceArea] });
+      .for("share", { of: [serviceProvider, providerService, providerServiceArea, user] });
     if (!slot) throw new Error("This time is no longer free on your calendar.");
     const [selected] = await transaction.select({ name: servicePackage.name }).from(servicePackage).where(eq(servicePackage.slug, booking.packageSlug));
     const [request] = await transaction.insert(serviceRequest).values({
@@ -212,6 +217,7 @@ export async function respondToSlotOffer(providerId: string, id: string, decisio
     const others = await transaction.select({ providerId: slotBookingOffer.providerId }).from(slotBookingOffer)
       .where(and(eq(slotBookingOffer.bookingId, id), isNull(slotBookingOffer.declinedAt), ne(slotBookingOffer.providerId, providerId)));
     for (const other of others) await notify(transaction, other.providerId, `Another provider accepted the ${selected.name} offer.`);
+    return { accepted: true };
   });
 }
 

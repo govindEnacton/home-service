@@ -10,13 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
 import { Route as BookingsRouteImport } from './routes/bookings'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as PageRouteImport } from './routes/page'
 import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as SignupRouteImport } from './routes/signup'
-import { Route as AdminLoginRouteImport } from './routes/admin/login'
+import { Route as AdminIndexRouteImport } from './routes/admin/index'
+import { Route as AdminApprovalsRouteImport } from './routes/admin/approvals'
+import { Route as AdminBookingsRouteImport } from './routes/admin/bookings'
+import { Route as AdminPaymentsRouteImport } from './routes/admin/payments'
+import { Route as AdminLoginRouteImport } from './routes/admin_.login'
 import { Route as ApiUpdatesRouteImport } from './routes/api/updates'
 import { Route as BookIdRouteImport } from './routes/book/$id'
 import { Route as BookTapRepairRouteImport } from './routes/book/tap-repair'
@@ -25,6 +30,8 @@ import { Route as ProviderViewRouteImport } from './routes/provider/$view'
 import { Route as ProviderLoginRouteImport } from './routes/provider/login'
 import { Route as ProviderSignupRouteImport } from './routes/provider/signup'
 import { Route as ServicesSlugRouteImport } from './routes/services/$slug'
+import { Route as AdminProvidersIndexRouteImport } from './routes/admin/providers/index'
+import { Route as AdminProvidersProviderIdRouteImport } from './routes/admin/providers/$providerId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiRazorpayBookingWebhookRouteImport } from './routes/api/razorpay/booking-webhook'
 import { Route as BookServiceSlugRouteImport } from './routes/book/service/$slug'
@@ -32,6 +39,11 @@ import { Route as BookServiceSlugRouteImport } from './routes/book/service/$slug
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BookingsRoute = BookingsRouteImport.update({
@@ -64,8 +76,28 @@ const SignupRoute = SignupRouteImport.update({
   path: '/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminIndexRoute = AdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminApprovalsRoute = AdminApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminBookingsRoute = AdminBookingsRouteImport.update({
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminPaymentsRoute = AdminPaymentsRouteImport.update({
+  id: '/payments',
+  path: '/payments',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminLoginRoute = AdminLoginRouteImport.update({
-  id: '/admin/login',
+  id: '/admin_/login',
   path: '/admin/login',
   getParentRoute: () => rootRouteImport,
 } as any)
@@ -109,6 +141,17 @@ const ServicesSlugRoute = ServicesSlugRouteImport.update({
   path: '/services/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminProvidersIndexRoute = AdminProvidersIndexRouteImport.update({
+  id: '/providers/',
+  path: '/providers/',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminProvidersProviderIdRoute =
+  AdminProvidersProviderIdRouteImport.update({
+    id: '/providers/$providerId',
+    path: '/providers/$providerId',
+    getParentRoute: () => AdminRoute,
+  } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -128,12 +171,16 @@ const BookServiceSlugRoute = BookServiceSlugRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/bookings': typeof BookingsRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/page': typeof PageRoute
   '/profile': typeof ProfileRoute
   '/signup': typeof SignupRoute
+  '/admin/approvals': typeof AdminApprovalsRoute
+  '/admin/bookings': typeof AdminBookingsRoute
+  '/admin/payments': typeof AdminPaymentsRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
   '/book/$id': typeof BookIdRoute
@@ -142,10 +189,13 @@ export interface FileRoutesByFullPath {
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
   '/services/$slug': typeof ServicesSlugRoute
+  '/admin/': typeof AdminIndexRoute
   '/provider/': typeof ProviderIndexRoute
+  '/admin/providers/$providerId': typeof AdminProvidersProviderIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/razorpay/booking-webhook': typeof ApiRazorpayBookingWebhookRoute
   '/book/service/$slug': typeof BookServiceSlugRoute
+  '/admin/providers/': typeof AdminProvidersIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -155,6 +205,9 @@ export interface FileRoutesByTo {
   '/page': typeof PageRoute
   '/profile': typeof ProfileRoute
   '/signup': typeof SignupRoute
+  '/admin/approvals': typeof AdminApprovalsRoute
+  '/admin/bookings': typeof AdminBookingsRoute
+  '/admin/payments': typeof AdminPaymentsRoute
   '/admin/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
   '/book/$id': typeof BookIdRoute
@@ -163,21 +216,28 @@ export interface FileRoutesByTo {
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
   '/services/$slug': typeof ServicesSlugRoute
+  '/admin': typeof AdminIndexRoute
   '/provider': typeof ProviderIndexRoute
+  '/admin/providers/$providerId': typeof AdminProvidersProviderIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/razorpay/booking-webhook': typeof ApiRazorpayBookingWebhookRoute
   '/book/service/$slug': typeof BookServiceSlugRoute
+  '/admin/providers': typeof AdminProvidersIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
   '/bookings': typeof BookingsRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/page': typeof PageRoute
   '/profile': typeof ProfileRoute
   '/signup': typeof SignupRoute
-  '/admin/login': typeof AdminLoginRoute
+  '/admin/approvals': typeof AdminApprovalsRoute
+  '/admin/bookings': typeof AdminBookingsRoute
+  '/admin/payments': typeof AdminPaymentsRoute
+  '/admin_/login': typeof AdminLoginRoute
   '/api/updates': typeof ApiUpdatesRoute
   '/book/$id': typeof BookIdRoute
   '/book/tap-repair': typeof BookTapRepairRoute
@@ -185,21 +245,28 @@ export interface FileRoutesById {
   '/provider/login': typeof ProviderLoginRoute
   '/provider/signup': typeof ProviderSignupRoute
   '/services/$slug': typeof ServicesSlugRoute
+  '/admin/': typeof AdminIndexRoute
   '/provider/': typeof ProviderIndexRoute
+  '/admin/providers/$providerId': typeof AdminProvidersProviderIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/razorpay/booking-webhook': typeof ApiRazorpayBookingWebhookRoute
   '/book/service/$slug': typeof BookServiceSlugRoute
+  '/admin/providers/': typeof AdminProvidersIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
     | '/bookings'
     | '/dashboard'
     | '/login'
     | '/page'
     | '/profile'
     | '/signup'
+    | '/admin/approvals'
+    | '/admin/bookings'
+    | '/admin/payments'
     | '/admin/login'
     | '/api/updates'
     | '/book/$id'
@@ -208,10 +275,13 @@ export interface FileRouteTypes {
     | '/provider/login'
     | '/provider/signup'
     | '/services/$slug'
+    | '/admin/'
     | '/provider/'
+    | '/admin/providers/$providerId'
     | '/api/auth/$'
     | '/api/razorpay/booking-webhook'
     | '/book/service/$slug'
+    | '/admin/providers/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -221,6 +291,9 @@ export interface FileRouteTypes {
     | '/page'
     | '/profile'
     | '/signup'
+    | '/admin/approvals'
+    | '/admin/bookings'
+    | '/admin/payments'
     | '/admin/login'
     | '/api/updates'
     | '/book/$id'
@@ -229,20 +302,27 @@ export interface FileRouteTypes {
     | '/provider/login'
     | '/provider/signup'
     | '/services/$slug'
+    | '/admin'
     | '/provider'
+    | '/admin/providers/$providerId'
     | '/api/auth/$'
     | '/api/razorpay/booking-webhook'
     | '/book/service/$slug'
+    | '/admin/providers'
   id:
     | '__root__'
     | '/'
+    | '/admin'
     | '/bookings'
     | '/dashboard'
     | '/login'
     | '/page'
     | '/profile'
     | '/signup'
-    | '/admin/login'
+    | '/admin/approvals'
+    | '/admin/bookings'
+    | '/admin/payments'
+    | '/admin_/login'
     | '/api/updates'
     | '/book/$id'
     | '/book/tap-repair'
@@ -250,14 +330,18 @@ export interface FileRouteTypes {
     | '/provider/login'
     | '/provider/signup'
     | '/services/$slug'
+    | '/admin/'
     | '/provider/'
+    | '/admin/providers/$providerId'
     | '/api/auth/$'
     | '/api/razorpay/booking-webhook'
     | '/book/service/$slug'
+    | '/admin/providers/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRouteWithChildren
   BookingsRoute: typeof BookingsRoute
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
@@ -285,6 +369,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bookings': {
@@ -329,8 +420,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignupRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin/login': {
-      id: '/admin/login'
+    '/admin/': {
+      id: '/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AdminIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/approvals': {
+      id: '/admin/approvals'
+      path: '/approvals'
+      fullPath: '/admin/approvals'
+      preLoaderRoute: typeof AdminApprovalsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/bookings': {
+      id: '/admin/bookings'
+      path: '/bookings'
+      fullPath: '/admin/bookings'
+      preLoaderRoute: typeof AdminBookingsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/payments': {
+      id: '/admin/payments'
+      path: '/payments'
+      fullPath: '/admin/payments'
+      preLoaderRoute: typeof AdminPaymentsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin_/login': {
+      id: '/admin_/login'
       path: '/admin/login'
       fullPath: '/admin/login'
       preLoaderRoute: typeof AdminLoginRouteImport
@@ -392,6 +511,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ServicesSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/providers/': {
+      id: '/admin/providers/'
+      path: '/providers'
+      fullPath: '/admin/providers/'
+      preLoaderRoute: typeof AdminProvidersIndexRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/providers/$providerId': {
+      id: '/admin/providers/$providerId'
+      path: '/providers/$providerId'
+      fullPath: '/admin/providers/$providerId'
+      preLoaderRoute: typeof AdminProvidersProviderIdRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -416,8 +549,29 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdminRouteChildren {
+  AdminApprovalsRoute: typeof AdminApprovalsRoute
+  AdminBookingsRoute: typeof AdminBookingsRoute
+  AdminPaymentsRoute: typeof AdminPaymentsRoute
+  AdminIndexRoute: typeof AdminIndexRoute
+  AdminProvidersProviderIdRoute: typeof AdminProvidersProviderIdRoute
+  AdminProvidersIndexRoute: typeof AdminProvidersIndexRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminApprovalsRoute: AdminApprovalsRoute,
+  AdminBookingsRoute: AdminBookingsRoute,
+  AdminPaymentsRoute: AdminPaymentsRoute,
+  AdminIndexRoute: AdminIndexRoute,
+  AdminProvidersProviderIdRoute: AdminProvidersProviderIdRoute,
+  AdminProvidersIndexRoute: AdminProvidersIndexRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRouteWithChildren,
   BookingsRoute: BookingsRoute,
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
