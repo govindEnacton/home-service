@@ -4,11 +4,9 @@ import { db } from "@/db";
 import { bookingPayment, servicePackage, serviceRequest, slotBooking, user, visit } from "@/db/schema";
 import { sendBookingVisitCode } from "@/lib/customer-auth.server";
 import { notify, type Transaction } from "./workflow.server";
+import { visitCodeLifetime, visitCodeMinutes, visitCodeResendDelay } from "./visit-code-timing";
 
 type Stage = "arrival" | "completion";
-const codeMinutes = 10;
-const codeLifetime = codeMinutes * 60_000;
-const resendDelay = 60_000;
 const maxAttempts = 5;
 
 async function lockVisit(transaction: Transaction, providerId: string, id: string, stage: Stage) {
@@ -48,18 +46,18 @@ export async function issueSlotVisitCode(providerId: string, id: string, stage: 
     const active = await lockVisit(transaction, providerId, id, stage);
     const { codeExpiresAt } = active.visit;
     const now = active.now.getTime();
-    if (codeExpiresAt && codeExpiresAt.getTime() - codeLifetime + resendDelay > now) {
+    if (codeExpiresAt && codeExpiresAt.getTime() - visitCodeLifetime + visitCodeResendDelay > now) {
       throw new Error("Wait one minute before requesting another code.");
     }
     const code = visitCode(stage, nonce, active.email);
-    await transaction.update(visit).set({ codeNonce: nonce, codeExpiresAt: new Date(now + codeLifetime), codeAttempts: 0 })
+    await transaction.update(visit).set({ codeNonce: nonce, codeExpiresAt: new Date(now + visitCodeLifetime), codeAttempts: 0 })
       .where(eq(visit.id, active.visit.id));
     return { ...active, code };
   });
 
   const sameCode = and(eq(visit.id, issue.visit.id), eq(visit.codeNonce, nonce));
   try {
-    await sendBookingVisitCode(issue.email, stage, issue.code, codeMinutes);
+    await sendBookingVisitCode(issue.email, stage, issue.code, visitCodeMinutes);
   } catch {
     await db.update(visit).set({ codeNonce: null }).where(sameCode);
     throw new Error(`Couldn’t email the ${stage} code. Wait one minute and try again.`);

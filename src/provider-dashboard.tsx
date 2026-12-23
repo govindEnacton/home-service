@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { ArrowRight, CalendarDays, ClipboardList, Inbox, LayoutDashboard, Star, UserRound } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ProviderProfile } from "./provider-profile";
@@ -14,7 +14,9 @@ import { ProviderSetup, type ProviderWorkspace } from "./provider-setup";
 import { ProviderSchedule, NeedsResponse } from "./provider-schedule";
 import { formatTime, RequestList } from "./request-list";
 import { ActionForm, formValue } from "./action-form";
+import { CodeSendButton } from "./code-send-button";
 import { respondToBookingOffer, sendServiceVisitCode, verifyServiceVisitCode } from "./slot-booking.functions";
+import { visitCodeResendDelay } from "./visit-code-timing";
 
 const pages = [
   { label: "Overview", view: "overview", icon: LayoutDashboard },
@@ -122,6 +124,8 @@ function SlotOffers({ offers }: { offers: ProviderWorkspace["slotOffers"] }) {
 
 function SlotVisitActions({ offer }: { offer: ProviderWorkspace["slotOffers"][number] }) {
   const navigate = useNavigate();
+  const router = useRouter();
+  const codeInput = useRef<HTMLInputElement>(null);
   const stage = offer.startedAt ? "completion" : "arrival";
   const inputId = `visit-code-${offer.id}`;
   return <div className="grid gap-3 border-t pt-3">
@@ -131,10 +135,19 @@ function SlotVisitActions({ offer }: { offer: ProviderWorkspace["slotOffers"][nu
         ? "Send the customer an arrival code when you reach the address. The code opens 30 minutes before the visit."
         : "Once the work is done, email the customer a separate completion code and ask them to share it."}</p>
     </div>
-    <ActionForm success={`The ${stage} code was emailed to the customer.`} onAction={async () => sendServiceVisitCode({ data: { id: offer.id, stage } })}>
-      {(busy) => <Button type="submit" variant={offer.codeExpiresAt ? "outline" : "default"} disabled={busy} className="min-h-11">
-        {offer.codeExpiresAt ? "Resend" : "Email"} {stage} code
-      </Button>}
+    <ActionForm success={`The ${stage} code was emailed to the customer.`} onSaved={() => {
+      if (codeInput.current) codeInput.current.value = "";
+    }} onAction={async () => {
+      try {
+        await sendServiceVisitCode({ data: { id: offer.id, stage } });
+      } catch (error) {
+        await router.invalidate({ sync: true });
+        throw error;
+      }
+    }}>
+      {(busy, submitting) => <CodeSendButton type="submit" variant={offer.codeExpiresAt ? "outline" : "default"}
+        label={`${offer.codeExpiresAt ? "Resend" : "Email"} ${stage} code`} resendAt={offer.codeResendAt?.getTime() ?? 0}
+        delay={visitCodeResendDelay} sending={submitting} disabled={busy} className="min-h-11" />}
     </ActionForm>
     {offer.codeExpiresAt && <ActionForm onAction={async (form) => {
       await verifyServiceVisitCode({ data: { id: offer.id, stage, code: formValue(form, "visit-code").trim() } });
@@ -142,7 +155,7 @@ function SlotVisitActions({ offer }: { offer: ProviderWorkspace["slotOffers"][nu
     }}>{(busy) => <div className="flex flex-wrap items-end gap-2">
       <Field className="w-full max-w-48 gap-1.5">
         <FieldLabel htmlFor={inputId}>{stage === "arrival" ? "Arrival code" : "Completion code"}</FieldLabel>
-        <Input id={inputId} name="visit-code" type="text" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6}
+        <Input id={inputId} ref={codeInput} name="visit-code" type="text" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6}
           pattern="[0-9]{6}" required disabled={busy} className="h-11 tabular-nums" />
       </Field>
       <Button type="submit" disabled={busy} className="min-h-11">{stage === "arrival" ? "Verify arrival" : "Verify completion"}</Button>

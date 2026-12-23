@@ -185,6 +185,7 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
   try {
     await customer.setExtraHTTPHeaders({ "x-forwarded-for": "10.71.5.1" });
     await provider.setExtraHTTPHeaders({ "x-forwarded-for": "10.71.5.2" });
+    await provider.emulateMedia({ reducedMotion: "no-preference" });
     await submitCode(customer, await requestCode(customer, customerEmail));
     await provider.goto("/provider/signup");
     await provider.getByLabel("Name", { exact: true }).fill("Visit plumber");
@@ -226,8 +227,12 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await expect(rail.locator('[aria-current="step"]')).toContainText("Arrival");
     expect(await readFile(mailbox, "utf8")).toContain("Confirm your provider’s arrival");
     const firstCode = await receivedCode(customerEmail);
-    await offer.getByRole("button", { name: "Resend arrival code" }).click();
-    await expect(offer.getByText("Wait one minute before requesting another code.")).toBeVisible();
+    const arrivalWait = offer.getByRole("button", { name: /Resend arrival code in [01]:\d\d/ });
+    await expect(arrivalWait).toBeDisabled();
+    await expect(arrivalWait.locator('[aria-hidden="true"]')).toHaveCSS("animation-name", "resend-code-fill");
+    await provider.reload();
+    await expect(arrivalWait).toBeDisabled();
+    await expect(offer.getByRole("button", { name: "Verify arrival", exact: true })).toBeEnabled();
     await offer.getByLabel("Arrival code", { exact: true }).fill(firstCode === "000000" ? "111111" : "000000");
     await offer.getByRole("button", { name: "Verify arrival", exact: true }).click();
     await expect(offer.getByText(/The code didn’t match/)).toBeVisible();
@@ -237,8 +242,12 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await offer.getByLabel("Arrival code", { exact: true }).fill(firstCode);
     await offer.getByRole("button", { name: "Verify arrival", exact: true }).click();
     await expect(offer.getByText("Request a new code to continue.")).toBeVisible();
-    await offer.getByRole("button", { name: "Resend arrival code" }).click();
+    await provider.reload();
+    const resendArrival = offer.getByRole("button", { name: "Resend arrival code", exact: true });
+    await expect(resendArrival).toBeEnabled();
+    await resendArrival.click();
     await expect(offer.getByText("The arrival code was emailed to the customer.")).toBeVisible();
+    await expect(arrivalWait).toBeDisabled();
     await offer.getByLabel("Arrival code", { exact: true }).fill(await receivedCode(customerEmail));
     await offer.getByRole("button", { name: "Verify arrival", exact: true }).click();
     await expect(rail.locator('[aria-current="step"]')).toContainText("In service");
@@ -246,6 +255,11 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
 
     await offer.getByRole("button", { name: "Email completion code" }).click();
     await expect(offer.getByText("The completion code was emailed to the customer.")).toBeVisible();
+    const completionWait = offer.getByRole("button", { name: /Resend completion code in [01]:\d\d/ });
+    await expect(completionWait).toBeDisabled();
+    await provider.emulateMedia({ reducedMotion: "reduce" });
+    await expect(completionWait.locator('[aria-hidden="true"]')).toBeHidden();
+    await expect(completionWait).toBeVisible();
     await expect(customer.getByText(/Check your email for the completion code/)).toBeVisible();
     expect(await readFile(mailbox, "utf8")).toContain("Confirm your service is finished");
     await offer.getByLabel("Completion code", { exact: true }).fill(await receivedCode(customerEmail));

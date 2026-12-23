@@ -6,6 +6,7 @@ import { pilotPins } from "./storefront-catalog";
 import { nonRefundableBooking, type SlotBookingStatus } from "./slot-booking-status";
 import type { BookingGroup } from "./provider-pages";
 import { notify, reserveSlot } from "./workflow.server";
+import { visitCodeLifetime, visitCodeResendDelay } from "./visit-code-timing";
 
 const searchMs = 5 * 60_000;
 const checkoutMs = 10 * 60_000;
@@ -161,6 +162,7 @@ export function listProviderSlotOffers(providerId: string) {
     responseDeadline: slotBooking.responseDeadline, holdUntil: visit.holdUntil, confirmedAt: visit.confirmedAt, cancelledAt: slotBooking.cancelledAt,
     startedAt: visit.startedAt, endedAt: visit.endedAt, paymentStatus: bookingPayment.status,
     codeExpiresAt: sql<Date | null>`case when ${visit.codeNonce} is not null then ${visit.codeExpiresAt} end`.mapWith(visit.codeExpiresAt),
+    codeResendAt: sql<Date | null>`${visit.codeExpiresAt} - ${visitCodeLifetime - visitCodeResendDelay} * interval '1 millisecond'`.mapWith(visit.codeExpiresAt),
     visitAddress: sql<string | null>`case when ${visit.confirmedAt} is not null and ${slotBooking.cancelledAt} is null then ${slotBooking.address} end` })
     .from(slotBookingOffer).innerJoin(slotBooking, eq(slotBookingOffer.bookingId, slotBooking.id))
     .innerJoin(servicePackage, eq(servicePackage.slug, slotBooking.packageSlug))

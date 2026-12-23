@@ -7,7 +7,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
 import { AuthBrandPanel } from "./auth-brand-panel";
+import { CodeSendButton } from "./code-send-button";
 import type { StorefrontSearch } from "./storefront-catalog";
+
+const resendDelay = 30_000;
 
 const googleErrors: Record<string, string> = {
   account_not_linked: "Sign in with an email code once to verify your existing account. Then you can use Google with the same email.",
@@ -25,7 +28,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [ready, setReady] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"send" | "verify" | "google">();
   const [message, setMessage] = useState(() => {
     if (!error) return "";
     return Object.hasOwn(googleErrors, error) ? googleErrors[error] : "Google sign-in couldn’t finish. Try again or continue with email.";
@@ -34,23 +37,20 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
   const [resendAt, setResendAt] = useState(0);
   const emailInput = useRef<HTMLInputElement>(null);
   const codeInput = useRef<HTMLInputElement>(null);
+  const busy = pendingAction !== undefined;
 
   useEffect(() => setReady(true), []);
-  useEffect(() => {
-    if (!resendAt) return;
-    const timer = window.setTimeout(() => setResendAt(0), Math.max(0, resendAt - Date.now()));
-    return () => window.clearTimeout(timer);
-  }, [resendAt]);
   useEffect(() => {
     if (sent && !busy) codeInput.current?.focus();
   }, [sent, busy, message]);
 
   async function sendCode() {
+    if (busy || (sent && Date.now() < resendAt)) return;
     if (!emailAvailable) {
       setMessage("This app needs a configured email sender before it can send sign-in codes.");
       return;
     }
-    setBusy(true);
+    setPendingAction("send");
     setMessage("");
     setNotice("");
     try {
@@ -58,14 +58,14 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
       if (result.error) throw new Error(result.error.status === 429 ? "Too many requests. Wait a minute and try again." : "Couldn’t request a code. Try again.");
       if (sent) {
         if (codeInput.current) codeInput.current.value = "";
-        setNotice("A new code was requested. Check your inbox.");
+        setNotice("New code sent. Check your inbox.");
       }
       setSent(true);
-      setResendAt(Date.now() + 30_000);
+      setResendAt(Date.now() + resendDelay);
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "Couldn’t request a code. Try again.");
     } finally {
-      setBusy(false);
+      setPendingAction(undefined);
     }
   }
 
@@ -76,7 +76,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
       return;
     }
     const otp = String(new FormData(event.currentTarget).get("otp")).trim();
-    setBusy(true);
+    setPendingAction("verify");
     setMessage("");
     try {
       const result = await authClient.signIn.emailOtp({ email: email.trim().toLowerCase(), otp });
@@ -91,7 +91,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "Couldn’t sign in. Try again.");
     } finally {
-      setBusy(false);
+      setPendingAction(undefined);
     }
   }
 
@@ -105,7 +105,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
       </div>
       {google && !sent && <div className="space-y-4">
         <Button type="button" variant="outline" size="lg" className="w-full" disabled={!ready || busy} onClick={async () => {
-          setBusy(true);
+          setPendingAction("google");
           setMessage("");
           try {
             const result = await authClient.signIn.social({
@@ -118,7 +118,7 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
             if (result.error) throw new Error();
           } catch {
             setMessage("Couldn’t open Google sign-in. Try again or continue with email.");
-            setBusy(false);
+            setPendingAction(undefined);
           }
         }}>Continue with Google</Button>
         {emailAvailable && <div className="flex items-center gap-3 text-xs text-muted-foreground"><span className="flex-1 border-t" />or<span className="flex-1 border-t" /></div>}
@@ -146,7 +146,8 @@ export function CustomerSignIn({ emailAvailable, google, error, storefront, book
           setNotice("");
           requestAnimationFrame(() => emailInput.current?.focus());
         }}>Change email</Button>
-        <Button variant="link" className="px-0" disabled={busy || resendAt > 0} onClick={() => void sendCode()}>Resend code</Button>
+        <CodeSendButton type="button" label="Resend code" resendAt={resendAt} delay={resendDelay}
+          disabled={busy} sending={pendingAction === "send"} onClick={() => void sendCode()} />
       </div>}
     </section>
   );

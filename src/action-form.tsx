@@ -5,7 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 export const formValue = (form: FormData, key: string) => String(form.get(key) ?? "");
 
 export function ActionForm({ children, onAction, onSaved, success }: {
-  children: (busy: boolean) => ReactNode;
+  children: (busy: boolean, submitting: boolean) => ReactNode;
   onAction: (form: FormData) => Promise<void>;
   onSaved?: () => void;
   success?: string;
@@ -33,7 +33,7 @@ export function ActionForm({ children, onAction, onSaved, success }: {
       setBusy(false);
     }
   }}>
-    {children(!ready || busy)}
+    {children(!ready || busy, busy)}
     {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
     {saved && success && <p role="status" className="text-sm font-medium text-primary">{success}</p>}
   </form>;

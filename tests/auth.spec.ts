@@ -97,6 +97,53 @@ test("one email-code screen creates a customer and returns them to the same acco
   expect((await returned.json()).user.id).toBe(first.id);
 });
 
+test("resend shows a countdown, becomes available, and starts another wait after sending", async ({ page }, testInfo) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.clock.install();
+  await requestCode(page, `resend-${randomUUID()}@example.test`);
+
+  const waiting = page.getByRole("button", { name: /Resend code in/ });
+  const progress = waiting.locator('[aria-hidden="true"]');
+  await expect(waiting).toBeDisabled();
+  await expect(waiting).toHaveText(/Resend code in 0:(29|30)/);
+  await expect(progress).toHaveCSS("animation-name", "resend-code-fill");
+  await expect(page.getByRole("button", { name: "Change email" })).toBeEnabled();
+  await expect(page.getByLabel("Sign-in code")).toBeEditable();
+  await page.screenshot({ path: testInfo.outputPath("resend-countdown-mobile.png") });
+
+  await page.clock.fastForward(15_000);
+  await expect(waiting).toHaveText(/Resend code in 0:1[0-5]/);
+  await expect(waiting).toBeDisabled();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(progress).toBeHidden();
+  await expect(waiting).toBeVisible();
+  await page.clock.fastForward(15_000);
+
+  const resend = page.getByRole("button", { name: "Resend code", exact: true });
+  await expect(resend).toBeEnabled();
+  await expect(page.getByText("Resend code is available.")).toBeAttached();
+
+  let completeSend = () => {};
+  const sendPending = new Promise<void>(resolve => { completeSend = resolve; });
+  await page.route("**/api/auth/email-otp/send-verification-otp", async route => {
+    await sendPending;
+    await route.continue();
+  });
+  await page.getByLabel("Sign-in code").fill("123456");
+  try {
+    await resend.click();
+    await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
+  } finally {
+    completeSend();
+  }
+  await expect(page.getByText("New code sent. Check your inbox.")).toBeVisible();
+  await expect(page.getByLabel("Sign-in code")).toHaveValue("");
+  await expect(waiting).toBeDisabled();
+  await expect(waiting).toHaveText(/Resend code in 0:(29|30)/);
+});
+
 test("Google sign-in starts the OAuth redirect from the customer screen", async ({ page }) => {
   await page.goto("/login");
   await page.route("https://accounts.google.com/**", (route) => route.fulfill({ status: 200, body: "Google test redirect" }));
