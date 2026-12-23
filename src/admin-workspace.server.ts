@@ -190,7 +190,7 @@ type Offering = {
   disabled: boolean; reason: string | null;
 };
 type Suggestion = { id: string; name: string; approval: Offering["approval"]; reason: string | null };
-type Feedback = { id: string; title: string; rating: number; comment: string | null; createdAt: string };
+type Feedback = { id: string; title: string; rating: number | null; comment: string | null; createdAt: string };
 type Activity = { title: string; who: string | null; at: string; reason: string | null };
 
 export async function readAdminProvider(id: string, search: z.infer<typeof adminProviderProfileSearch>) {

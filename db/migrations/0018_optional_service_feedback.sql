@@ -1,0 +1,2 @@
+ALTER TABLE "service_feedback" ALTER COLUMN "rating" DROP NOT NULL;--> statement-breakpoint
+ALTER TABLE "service_feedback" ADD CONSTRAINT "service_feedback_has_content" CHECK ("service_feedback"."rating" is not null or coalesce(btrim("service_feedback"."comment"), '') <> '');

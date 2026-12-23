@@ -1,11 +1,12 @@
 import { createFileRoute, Link, notFound, redirect } from "@tanstack/react-router";
 import { z } from "zod";
-import { ArrowLeft, Check, Droplet } from "lucide-react";
+import { useRef, useState } from "react";
+import { ArrowLeft, Check, Droplet, Star } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { ActionForm, formValue } from "../../action-form";
 import { useWorkspaceUpdates } from "../../dashboard-common";
@@ -34,7 +35,8 @@ export const Route = createFileRoute("/book/$id")({
 function BookingStatus() {
   useWorkspaceUpdates();
   const booking = Route.useLoaderData();
-  const { status } = booking;
+  const { status, feedback } = booking;
+  const savedRating = feedback?.rating ?? null;
   const canCancel = status === "searching" || status === "awaiting_payment";
   const canPay = status === "awaiting_payment" && booking.checkoutAvailable && booking.paymentStatus !== "review";
   const activeStep = status === "completed" ? 3 : status === "in_progress" ? 2 : status === "confirmed" ? Number(booking.codeRequested) : -1;
@@ -109,22 +111,62 @@ function BookingStatus() {
           </Button>}
         </div>
         {status === "completed" && <section className="space-y-3 border-t pt-4" aria-labelledby="visit-feedback-title">
-          <h2 id="visit-feedback-title" className="font-semibold">Service feedback</h2>
-          {booking.feedback ? <div className="space-y-1 text-sm"><p className="font-medium">Your rating · {booking.feedback.rating} / 5</p>
-            {booking.feedback.comment && <p className="wrap-anywhere whitespace-pre-wrap text-muted-foreground">{booking.feedback.comment}</p>}</div>
-            : <ActionForm onAction={async form => rateServiceBooking({ data: { id: booking.id, rating: Number(formValue(form, "rating")), comment: formValue(form, "comment") } })}>
-              {(busy) => <fieldset disabled={busy} className="grid gap-3">
-                <Field><FieldLabel htmlFor="visit-rating">Rating</FieldLabel>
-                  <NativeSelect id="visit-rating" name="rating" defaultValue="" required><NativeSelectOption value="" disabled>Choose a rating</NativeSelectOption>
-                    {[5, 4, 3, 2, 1].map(rating => <NativeSelectOption key={rating} value={rating}>{rating} out of 5</NativeSelectOption>)}
-                  </NativeSelect>
-                </Field>
-                <Field><FieldLabel htmlFor="visit-comment">Comment (optional)</FieldLabel><Textarea id="visit-comment" name="comment" maxLength={400} /></Field>
-                <Button className="min-h-11 justify-self-start">Send feedback</Button>
-              </fieldset>}
-            </ActionForm>}
+          <h2 id="visit-feedback-title" className="font-semibold">{feedback ? "Your feedback" : "How was your service?"}</h2>
+          {feedback ? <div className="space-y-2 text-sm">
+            {savedRating !== null && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="flex gap-1" aria-hidden="true">
+                {[1, 2, 3, 4, 5].map(star => <Star key={star} data-filled={star <= savedRating}
+                  className="size-4 text-muted-foreground data-[filled=true]:fill-current data-[filled=true]:text-foreground" />)}
+              </span>
+              <p className="font-medium">Your rating · {savedRating} / 5</p>
+            </div>}
+            {feedback.comment && <p className="wrap-anywhere whitespace-pre-wrap text-muted-foreground">{feedback.comment}</p>}
+          </div> : <BookingFeedbackForm key={booking.id} bookingId={booking.id} />}
         </section>}
       </CardContent>
     </Card>
   </main>;
+}
+
+function BookingFeedbackForm({ bookingId }: { bookingId: string }) {
+  const [rating, setRating] = useState("");
+  const [comment, setComment] = useState("");
+  const firstStar = useRef<HTMLButtonElement>(null);
+
+  return <ActionForm onAction={async form => {
+    const selectedRating = formValue(form, "rating");
+    await rateServiceBooking({ data: {
+      id: bookingId,
+      rating: selectedRating ? Number(selectedRating) : undefined,
+      comment: formValue(form, "comment"),
+    } });
+  }}>
+    {(busy) => <fieldset disabled={busy} className="grid gap-4">
+      <Field className="gap-1">
+        <div className="flex min-h-8 flex-wrap items-center gap-x-3">
+          <p id="visit-rating-label" className="text-sm font-medium">Rating (optional)</p>
+          {rating && <>
+            <span className="text-sm text-muted-foreground">{rating} out of 5</span>
+            <Button type="button" variant="ghost" onClick={() => {
+              setRating("");
+              firstStar.current?.focus();
+            }}>Clear rating</Button>
+          </>}
+        </div>
+        <RadioGroup aria-labelledby="visit-rating-label" orientation="horizontal" name="rating"
+          value={rating} onValueChange={setRating} disabled={busy} className="flex flex-wrap gap-2">
+          {[1, 2, 3, 4, 5].map(star => <RadioGroupItem key={star} value={String(star)}
+            ref={star === 1 ? firstStar : undefined} aria-label={`${star} out of 5 stars`}
+            data-filled={star <= Number(rating)}
+            className="group/star size-11 cursor-pointer items-center justify-center rounded-lg border-transparent bg-muted text-muted-foreground after:inset-0 hover:bg-accent hover:text-foreground data-checked:border-transparent data-checked:bg-muted data-checked:text-foreground dark:data-checked:bg-muted">
+            <Star aria-hidden="true" className="size-6 group-data-[filled=true]/star:fill-current group-data-[filled=true]/star:text-foreground motion-safe:transition-[fill,color,scale] motion-safe:duration-200 motion-safe:group-active/star:scale-90" />
+          </RadioGroupItem>)}
+        </RadioGroup>
+      </Field>
+      <Field><FieldLabel htmlFor="visit-comment">Comment (optional)</FieldLabel>
+        <Textarea id="visit-comment" name="comment" maxLength={400} value={comment} onChange={event => setComment(event.target.value)} />
+      </Field>
+      <Button className="min-h-11 justify-self-start" disabled={busy || (!rating && !comment.trim())}>Send feedback</Button>
+    </fieldset>}
+  </ActionForm>;
 }

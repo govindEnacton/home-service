@@ -92,7 +92,7 @@ function customerSlotBookings(customerId: string, id?: string) {
     startedAt: visit.startedAt, endedAt: visit.endedAt, codeRequested: sql<boolean>`${visit.codeExpiresAt} is not null`,
     codeAvailable: sql<boolean>`coalesce(${visit.codeNonce} is not null and ${visit.codeExpiresAt} > now() and ${visit.codeAttempts} < 5, false)`,
     paymentStatus: bookingPayment.status, paymentAmount: bookingPayment.amount,
-    feedback: { rating: serviceFeedback.rating, comment: serviceFeedback.comment },
+    feedback: { requestId: serviceFeedback.requestId, rating: serviceFeedback.rating, comment: serviceFeedback.comment },
   }).from(slotBooking)
     .innerJoin(servicePackage, eq(servicePackage.slug, slotBooking.packageSlug))
     .leftJoin(serviceRequest, eq(serviceRequest.id, slotBooking.requestId))
@@ -133,13 +133,13 @@ export async function listCustomerBookings(customerId: string, group: BookingGro
   return { entries: entries.slice(0, customerBookingPageSize), hasNext: entries.length > customerBookingPageSize };
 }
 
-export async function leaveSlotBookingFeedback(customerId: string, { id, rating, comment }: { id: string; rating: number; comment?: string }) {
+export async function leaveSlotBookingFeedback(customerId: string, { id, rating, comment }: { id: string; rating?: number; comment?: string }) {
   await db.transaction(async (transaction) => {
     const [booking] = await transaction.select({ requestId: serviceRequest.id, providerId: serviceRequest.providerId }).from(slotBooking)
       .innerJoin(serviceRequest, eq(serviceRequest.id, slotBooking.requestId))
       .where(and(eq(slotBooking.id, id), eq(slotBooking.customerId, customerId), eq(serviceRequest.status, "completed")));
     if (!booking) throw new Error("Feedback is available after the visit is complete.");
-    const [saved] = await transaction.insert(serviceFeedback).values({ requestId: booking.requestId, customerId, rating, comment: comment || null })
+    const [saved] = await transaction.insert(serviceFeedback).values({ requestId: booking.requestId, customerId, rating: rating ?? null, comment: comment || null })
       .onConflictDoNothing().returning({ requestId: serviceFeedback.requestId });
     if (saved) await notify(transaction, booking.providerId, "You received new service feedback.");
   });

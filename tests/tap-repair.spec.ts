@@ -274,12 +274,43 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     const legend = provider.getByRole("list", { name: "Slot status legend" });
     await expect(legend.getByRole("listitem")).toHaveCount(3);
     await expect(provider.getByRole("list", { name: "Custom slots" }).getByText("Work done", { exact: true })).toBeVisible();
-    await customer.getByLabel("Rating", { exact: true }).selectOption("5");
+    const feedback = customer.getByRole("region", { name: "How was your service?" });
+    const stars = feedback.getByRole("radio");
+    const sendFeedback = feedback.getByRole("button", { name: "Send feedback" });
+    await expect(stars).toHaveCount(5);
+    await expect(feedback.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(sendFeedback).toBeDisabled();
+    await customer.getByRole("link", { name: "My bookings" }).click();
+    await expect(customer).toHaveURL(/\/bookings\?status=completed$/);
+    await customer.goto(`/book/${booking}`);
+
+    await expect(stars.first()).toBeEnabled();
+    await stars.first().focus();
+    await stars.first().press("ArrowRight");
+    await expect(feedback.getByRole("radio", { name: "2 out of 5 stars" })).toBeChecked();
+    await expect(sendFeedback).toBeEnabled();
+    await feedback.getByRole("button", { name: "Clear rating" }).click();
+    await expect(sendFeedback).toBeDisabled();
+    await feedback.screenshot({ path: testInfo.outputPath("booking-feedback-mobile.png") });
+
     await customer.getByLabel("Comment (optional)").fill("The drip is fixed.");
-    await customer.getByRole("button", { name: "Send feedback" }).click();
-    await expect(customer.getByText("Your rating · 5 / 5")).toBeVisible();
+    await sendFeedback.click();
+    await expect(customer.getByRole("region", { name: "Your feedback" }).getByText("The drip is fixed.")).toBeVisible();
+    const [commentOnly] = await database`select rating, comment from service_feedback where request_id = ${requestId}`;
+    expect(commentOnly).toEqual({ rating: null, comment: "The drip is fixed." });
     await provider.getByRole("link", { name: "Feedback", exact: true }).click();
     await expect(provider.getByText("The drip is fixed.")).toBeVisible();
+
+    await database`delete from service_feedback where request_id = ${requestId}`;
+    await customer.reload();
+    await customer.setViewportSize({ width: 1280, height: 800 });
+    await feedback.getByRole("radio", { name: "5 out of 5 stars" }).click();
+    await feedback.screenshot({ path: testInfo.outputPath("booking-feedback-desktop.png") });
+    await sendFeedback.click();
+    await expect(customer.getByText("Your rating · 5 / 5")).toBeVisible();
+    const [ratingOnly] = await database`select rating, comment from service_feedback where request_id = ${requestId}`;
+    expect(ratingOnly).toEqual({ rating: 5, comment: null });
+
     await customer.getByRole("link", { name: "My bookings" }).click();
     await customer.getByRole("button", { name: /^Notifications/ }).click();
     await customer.getByRole("link", { name: "Your Tap repair visit is complete." }).click();

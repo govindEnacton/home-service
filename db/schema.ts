@@ -273,7 +273,7 @@ export const serviceFeedback = pgTable(
     requestId: uuid("request_id").primaryKey(),
     customerId: uuid("customer_id").notNull(),
     requestStatus: requestStatus("request_status").default("completed").notNull(),
-    rating: smallint("rating").notNull(),
+    rating: smallint("rating"),
     comment: text("comment"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -285,6 +285,7 @@ export const serviceFeedback = pgTable(
     }),
     check("service_feedback_completed_only", sql`${table.requestStatus} = 'completed'`),
     check("service_feedback_rating_range", sql`${table.rating} between 1 and 5`),
+    check("service_feedback_has_content", sql`${table.rating} is not null or coalesce(btrim(${table.comment}), '') <> ''`),
   ],
 );
 

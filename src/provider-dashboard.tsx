@@ -204,9 +204,9 @@ function ProviderFeedback({ feedback }: { feedback: ProviderWorkspace["feedback"
             <h2 className="wrap-anywhere font-semibold">{review.serviceName}</h2>
             <p className="wrap-anywhere text-muted-foreground">{review.customerName} · <time dateTime={review.createdAt.toISOString()}>{formatTime(review.createdAt)}</time></p>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-sm font-medium tabular-nums">
+          {review.rating !== null && <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-sm font-medium tabular-nums">
             <Star className="size-4" aria-hidden="true" />{review.rating} / 5
-          </span>
+          </span>}
         </div>
         {review.comment && <p className="wrap-anywhere whitespace-pre-wrap">{review.comment}</p>}
       </li>)}</ul> : <p className="text-muted-foreground">No feedback yet. Customer ratings and comments for completed services will appear here.</p>}

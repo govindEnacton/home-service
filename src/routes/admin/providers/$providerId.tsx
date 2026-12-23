@@ -142,10 +142,10 @@ function ProfileSection({ data }: { data: Profile }) {
       </li>)}</ul> : <AdminEmpty title="No bookings" description="Assigned bookings will appear here." />}</AdminList>;
     case "feedback":
       return <AdminList>{data.rows.length ? <ul aria-label="Customer feedback" className="divide-y">{data.rows.map(row => <li key={row.id} className="space-y-2 px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium">{row.title}</h2><Badge variant="secondary">{row.rating} out of 5</Badge></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium">{row.title}</h2>{row.rating !== null && <Badge variant="secondary">{row.rating} out of 5</Badge>}</div>
         {row.comment && <p className="wrap-anywhere text-sm">{row.comment}</p>}
         <p className="text-xs text-muted-foreground">{formatTime(row.createdAt)}</p>
-      </li>)}</ul> : <AdminEmpty title="No feedback" description="Customer ratings for completed visits will appear here." />}</AdminList>;
+      </li>)}</ul> : <AdminEmpty title="No feedback" description="Customer ratings and comments for completed visits will appear here." />}</AdminList>;
     case "activity":
       return <AdminList><ol aria-label="Provider activity" className="divide-y">{data.rows.map((row, index) => <li key={`${row.at}-${row.title}-${index}`} className="space-y-1 px-4 py-3">
         <h2 className="wrap-anywhere font-medium">{row.title}</h2>

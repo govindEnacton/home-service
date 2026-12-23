@@ -51,7 +51,8 @@ export const cancelServiceBooking = createServerFn({ method: "POST" })
   .handler(async ({ data }) => cancelSlotBooking((await requireAccount("customer")).id, data.id));
 
 export const rateServiceBooking = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.uuid(), rating: z.number().int().min(1).max(5), comment: z.string().trim().max(400).optional() }))
+  .validator(z.object({ id: z.uuid(), rating: z.number().int().min(1).max(5).optional(), comment: z.string().trim().max(400).optional() })
+    .refine(({ rating, comment }) => rating !== undefined || Boolean(comment), "Choose a rating or write a comment."))
   .handler(async ({ data }) => leaveSlotBookingFeedback((await requireAccount("customer")).id, data));
 
 export const startServicePayment = createServerFn({ method: "POST" })
