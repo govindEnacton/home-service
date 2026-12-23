@@ -157,10 +157,10 @@ export function ProviderSetup({ workspace }: { workspace: ProviderWorkspace }) {
               <div className="sm:col-span-2"><AddressPicker disabled={!ready || busy} onSelect={address => {
                 setAnswers(current => ({
                   ...current,
-                  address: address.address.slice(0, 400) || current.address,
-                  area: address.area.slice(0, 100) || current.area,
-                  city: address.city.slice(0, 100) || current.city,
-                  state: address.state.slice(0, 100) || current.state,
+                  address: address.address.slice(0, 400),
+                  area: address.area.slice(0, 100),
+                  city: address.city.slice(0, 100),
+                  state: address.state.slice(0, 100),
                 }));
                 setError("");
               }} /></div>

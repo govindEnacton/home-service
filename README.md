@@ -8,7 +8,7 @@ The [V2 roadmap](docs/v2-roadmap.md) records the Surat storefront decisions, ver
 
 Sign in at `/admin/login` to open `/admin`. The overview links to provider profile, offering, and category approvals, the booking timeline, and Razorpay Test Mode payment records. Rejections require a reason that the provider can see. Bookings and payments are read-only.
 
-Open **Providers** to search the directory and inspect a provider’s profile, services, bookings, availability, feedback, or activity. Disabling an account revokes its sessions and blocks new work. Confirmed visits stay visible for follow-up. Disabling a service blocks new requests for that offering and keeps the provider’s own availability setting.
+Open **Providers** to search the directory and inspect a provider’s profile, services, bookings, feedback, or activity. Accept a pending profile from its **Profile details** card. Disabling an account or service requires a reason, which is saved in admin activity. Disabling an account revokes its sessions and blocks new work. Confirmed visits stay visible for follow-up. Disabling a service blocks new requests for that offering and keeps the provider’s own availability setting.
 
 ## Catalog test checkout
 
@@ -51,7 +51,7 @@ At least one configured sign-in method is required to use the customer portal. S
 
 ### Address map
 
-**Pick on map** uses OpenStreetMap tiles and Photon address lookup without an API key. Click or tap to drop a pin, or use **Use my location** (requires browser permission and HTTPS or localhost). Review the address and choose **Add address** to fill the form. The browser sends map requests and the search text or selected coordinates to these services. Manual address entry is always available.
+**Pick on map** uses OpenStreetMap tiles and Photon address lookup without an API key. Click or tap to drop a pin, or use **Use my location** (requires browser permission and HTTPS or localhost). Review the suggested address, choose a nearby match if needed, and select **Add address**. Fill in any missing details in the form. The browser sends map requests and the search text or selected coordinates to these services. Manual address entry is always available.
 
 The public endpoints are suitable for occasional use. For higher traffic, configure an OpenStreetMap-derived tile URL (`VITE_ADDRESS_TILE_URL`, with `{z}/{x}/{y}` placeholders) and a dedicated, browser-accessible Photon service (`VITE_ADDRESS_GEOCODER_URL`).
 

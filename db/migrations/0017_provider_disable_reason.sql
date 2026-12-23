@@ -1,0 +1,1 @@
+ALTER TABLE "provider_access_event" ADD COLUMN "reason" text;

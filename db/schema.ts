@@ -143,6 +143,7 @@ export const providerAccessEvent = pgTable("provider_access_event", {
   adminId: uuid("admin_id").notNull().references(() => user.id),
   serviceName: text("service_name"),
   enabled: boolean("enabled").notNull(),
+  reason: text("reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index().on(table.providerId, table.createdAt)]);
 

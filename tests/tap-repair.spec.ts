@@ -424,14 +424,18 @@ test("catalog packages match eligible providers and admins can manage provider a
     await admin.setViewportSize({ width: 1280, height: 820 });
     await admin.screenshot({ path: testInfo.outputPath("admin-provider-profile.png"), animations: "disabled" });
     const sections = admin.getByRole("navigation", { name: "Provider profile sections" });
-    await sections.getByRole("link", { name: "Availability" }).click();
-    await expect(admin.getByRole("list", { name: "Upcoming availability" }).getByText("Reserved")).toBeVisible();
+    await expect(sections.getByRole("link", { name: "Availability" })).toHaveCount(0);
     await sections.getByRole("link", { name: "Feedback" }).click();
     await expect(admin.getByText("No feedback", { exact: true })).toBeVisible();
     await sections.getByRole("link", { name: "Services" }).click();
     const service = admin.getByRole("listitem").filter({ has: admin.getByRole("heading", { name: "Cleaning", exact: true }) });
     await service.getByRole("button", { name: "Disable service" }).click();
-    await admin.getByRole("dialog").getByRole("button", { name: "Disable service" }).click();
+    const disableService = admin.getByRole("dialog", { name: "Disable Cleaning?" });
+    await disableService.getByLabel("Reason for disabling").fill("   ");
+    await disableService.getByRole("button", { name: "Disable service" }).click();
+    await expect(disableService.getByText("Enter a reason for disabling access.")).toBeVisible();
+    await disableService.getByLabel("Reason for disabling").fill("Service documents need an update.");
+    await disableService.getByRole("button", { name: "Disable service" }).click();
     await expect(service.getByText("Disabled by admin")).toBeVisible();
     await provider.goto("/provider/profile#offerings");
     await expect(provider.getByText("Disabled by admin", { exact: true })).toBeVisible();
@@ -448,6 +452,7 @@ test("catalog packages match eligible providers and admins can manage provider a
     await admin.getByRole("button", { name: "Disable account" }).click();
     const suspend = admin.getByRole("dialog", { name: "Disable Cleaning provider 1?" });
     await expect(suspend.getByText(/1 confirmed or in-progress visit will need follow-up/)).toBeVisible();
+    await suspend.getByLabel("Reason for disabling").fill("Account verification is overdue.");
     await suspend.getByRole("button", { name: "Disable account" }).click();
     await expect(admin.getByText("Account disabled")).toBeVisible();
     await provider.goto("/provider/overview");
@@ -461,6 +466,8 @@ test("catalog packages match eligible providers and admins can manage provider a
     await sections.getByRole("link", { name: "Activity" }).click();
     await expect(admin.getByText("Provider account disabled", { exact: true })).toBeVisible();
     await expect(admin.getByText("Cleaning disabled", { exact: true })).toBeVisible();
+    await expect(admin.getByText("Service documents need an update.", { exact: true })).toBeVisible();
+    await expect(admin.getByText("Account verification is overdue.", { exact: true })).toBeVisible();
     await admin.getByRole("button", { name: "Enable account" }).click();
     await admin.getByRole("dialog").getByRole("button", { name: "Enable account" }).click();
     await expect(admin.getByText("Provider account enabled", { exact: true })).toBeVisible({ timeout: 15_000 });

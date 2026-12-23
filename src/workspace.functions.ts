@@ -219,9 +219,10 @@ export const getAdminProvider = createServerFn({ method: "GET" })
   });
 
 export const setAdminProviderAccess = createServerFn({ method: "POST" })
-  .validator(z.object({ providerId: uuid, serviceId: uuid.optional(), enabled: z.boolean() }))
+  .validator(z.object({ providerId: uuid, serviceId: uuid.optional(), enabled: z.boolean(), reason: z.string().trim().max(400).optional() }))
   .handler(async ({ data }) => {
     const admin = await requireUser("admin");
+    if (!data.enabled && !data.reason) throw new Error("Enter a reason for disabling access.");
     await db.transaction(async (transaction) => {
       const disabledAt = data.enabled ? null : new Date();
       let serviceName: string | undefined;
@@ -241,7 +242,7 @@ export const setAdminProviderAccess = createServerFn({ method: "POST" })
         if (!data.enabled) await transaction.delete(session).where(eq(session.userId, data.providerId));
       }
       await transaction.insert(providerAccessEvent).values({
-        providerId: data.providerId, adminId: admin.id, serviceName, enabled: data.enabled,
+        providerId: data.providerId, adminId: admin.id, serviceName, enabled: data.enabled, reason: data.enabled ? null : data.reason,
       });
       await notify(transaction, data.providerId, `${serviceName ?? "Your provider account"} was ${data.enabled ? "enabled" : "disabled"} by an admin.`);
     });

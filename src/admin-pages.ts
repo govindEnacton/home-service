@@ -35,10 +35,10 @@ export const adminProviderSearch = z.object({
 
 export const providerAdminTabs = [
   ["overview", "Overview"], ["services", "Services"], ["bookings", "Bookings"],
-  ["availability", "Availability"], ["feedback", "Feedback"], ["activity", "Activity"],
+  ["feedback", "Feedback"], ["activity", "Activity"],
 ] as const;
 
 export const adminProviderProfileSearch = z.object({
-  tab: z.enum(["overview", "services", "bookings", "availability", "feedback", "activity"]).optional().catch(undefined),
+  tab: z.enum(["overview", "services", "bookings", "feedback", "activity"]).optional().catch(undefined),
   page: listSearch.page,
 });

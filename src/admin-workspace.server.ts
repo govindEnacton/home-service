@@ -26,7 +26,7 @@ async function pageOf<Row extends Record<string, unknown>>(records: SQL, sort: S
 
 type ReviewRow = {
   id: string; providerId: string; serviceId: string | null; title: string; provider: string; email: string;
-  phone: string | null; status: "pending" | "approved" | "rejected"; reviewedAt: string | null; reason: string | null; reviewer: string | null;
+  phone: string | null; status: "pending" | "approved" | "rejected"; reason: string | null;
 };
 
 const reviewSources = {
@@ -43,9 +43,8 @@ export async function readAdminReviews(search: z.infer<typeof adminApprovalSearc
   const status = search.status ?? "pending";
   const records = sql`select ${source.key} as id, ${source.provider} as "providerId", ${source.serviceId} as "serviceId",
       ${source.title} as title, u.name as provider, u.email, u.phone, r.approval::text as status,
-      ${iso(sql`r.reviewed_at`)} as "reviewedAt", r.rejection_reason as reason, reviewer.name as reviewer
-    from ${source.table} r join "user" u on u.id = ${source.provider}
-    left join "user" reviewer on reviewer.id = r.reviewed_by ${source.join}`;
+      r.rejection_reason as reason
+    from ${source.table} r join "user" u on u.id = ${source.provider} ${source.join}`;
   const [list, [details]] = await Promise.all([
     pageOf<ReviewRow>(sql`${records} where ${source.eligible}
       ${status === "all" ? sql`` : sql`and r.approval = ${status}`}
@@ -182,7 +181,7 @@ export function readAdminProviders(search: z.infer<typeof adminProviderSearch>) 
 }
 
 type ProviderDetails = ProviderCard & {
-  joinedAt: string; emailVerified: boolean; reviewedAt: string | null; reason: string | null; reviewer: string | null;
+  joinedAt: string; emailVerified: boolean; reason: string | null;
   currentVisits: number;
 };
 
@@ -191,18 +190,16 @@ type Offering = {
   disabled: boolean; reason: string | null;
 };
 type Suggestion = { id: string; name: string; approval: Offering["approval"]; reason: string | null };
-type Availability = { startsAt: string; endsAt: string; status: string };
 type Feedback = { id: string; title: string; rating: number; comment: string | null; createdAt: string };
 type Activity = { title: string; who: string | null; at: string; reason: string | null };
 
 export async function readAdminProvider(id: string, search: z.infer<typeof adminProviderProfileSearch>) {
   const [provider] = await db.execute<ProviderDetails>(sql`select b.*, u.email_verified as "emailVerified",
-      ${iso(sql`u.created_at at time zone 'UTC'`)} as "joinedAt", ${iso(sql`p.reviewed_at`)} as "reviewedAt",
-      p.rejection_reason as reason, reviewer.name as reviewer,
+      ${iso(sql`u.created_at at time zone 'UTC'`)} as "joinedAt", p.rejection_reason as reason,
       (select count(*)::int from visit v where v.provider_id = b.id and v.confirmed_at is not null
         and v.ended_at is null and v.released_at is null) as "currentVisits"
     from (${providerRows} and u.id = ${id}) b join "user" u on u.id = b.id
-    left join service_provider p on p.user_id = b.id left join "user" reviewer on reviewer.id = p.reviewed_by`);
+    left join service_provider p on p.user_id = b.id`);
   if (!provider) return null;
 
   switch (search.tab) {
@@ -219,12 +216,6 @@ export async function readAdminProvider(id: string, search: z.infer<typeof admin
     case "bookings":
       return { provider, tab: "bookings" as const, ...await pageOf<BookingRow>(sql`
         select * from (${bookingRows}) b where "providerId" = ${id}`, sql`sort_at desc, id`, search.page) };
-    case "availability":
-      return { provider, tab: "availability" as const, ...await pageOf<Availability>(sql`
-        select ${iso(sql`a.starts_at`)} as "startsAt", ${iso(sql`a.ends_at`)} as "endsAt",
-          case when exists (select 1 from visit v where v.provider_id = a.provider_id and v.starts_at = a.starts_at and v.released_at is null
-            and (v.confirmed_at is not null or v.hold_until > now())) then 'Reserved' else a.status::text end as status
-        from provider_availability a where a.provider_id = ${id} and a.ends_at > now()`, sql`"startsAt", "endsAt"`, search.page) };
     case "feedback":
       return { provider, tab: "feedback" as const, ...await pageOf<Feedback>(sql`
         select f.request_id as id, coalesce(p.name, s.name) as title, f.rating, f.comment, ${iso(sql`f.created_at`)} as "createdAt"
@@ -234,7 +225,7 @@ export async function readAdminProvider(id: string, search: z.infer<typeof admin
     case "activity":
       return { provider, tab: "activity" as const, ...await pageOf<Activity>(sql`
         select coalesce(e.service_name, 'Provider account') || case when e.enabled then ' enabled' else ' disabled' end as title,
-          a.name as who, ${iso(sql`e.created_at`)} as at, null::text as reason
+          a.name as who, ${iso(sql`e.created_at`)} as at, e.reason
         from provider_access_event e join "user" a on a.id = e.admin_id where e.provider_id = ${id}
         union all select 'Profile ' || p.approval::text, a.name, ${iso(sql`p.reviewed_at`)}, p.rejection_reason
         from service_provider p left join "user" a on a.id = p.reviewed_by where p.user_id = ${id} and p.reviewed_at is not null

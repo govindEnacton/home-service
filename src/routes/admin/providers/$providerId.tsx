@@ -84,11 +84,14 @@ function ProfileSection({ data }: { data: Profile }) {
         ["Email", `${provider.email} · ${provider.emailVerified ? "Verified" : "Unverified"}`],
         ["Phone", provider.phone], ["Business address", provider.address],
         ["Service PIN codes", provider.coverage.join(", ")], ["Provider ID", provider.id],
-        ["Joined", formatTime(provider.joinedAt)], ["Reviewed", provider.reviewedAt && formatTime(provider.reviewedAt)],
-        ["Reviewer", provider.reviewer], ["Rejection reason", provider.reason],
+        ["Joined", formatTime(provider.joinedAt)], ["Rejection reason", provider.reason],
       ];
       return <Card className="rounded-xl shadow-none">
-        <CardHeader><h2 className="font-semibold">Profile details</h2></CardHeader>
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-semibold">Profile details</h2>
+          {provider.approval === "pending" && <AdminReviewActions title={provider.name}
+            target={{ providerId: provider.id }} action="accept" />}
+        </CardHeader>
         <CardContent><dl className="grid gap-4 sm:grid-cols-2">
           {details.map(([label, value]) => <div key={label} className="min-w-0">
             <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -137,12 +140,6 @@ function ProfileSection({ data }: { data: Profile }) {
             <Link to="/admin/bookings" search={{ booking: row.id }}>View booking <ArrowUpRight aria-hidden="true" /></Link>
           </Button></div>
       </li>)}</ul> : <AdminEmpty title="No bookings" description="Assigned bookings will appear here." />}</AdminList>;
-    case "availability":
-      return <AdminList>{data.rows.length ? <ul aria-label="Upcoming availability" className="divide-y">{data.rows.map(row => <li key={`${row.startsAt}-${row.endsAt}`}
-        className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-        <span className="text-sm">{formatTime(row.startsAt)} – {formatTime(row.endsAt)}</span>
-        <Badge variant={row.status === "available" ? "success" : row.status === "Reserved" ? "warning" : "secondary"} className="capitalize">{row.status}</Badge>
-      </li>)}</ul> : <AdminEmpty title="No upcoming availability" description="Future slots will appear here when the provider sets their schedule." />}</AdminList>;
     case "feedback":
       return <AdminList>{data.rows.length ? <ul aria-label="Customer feedback" className="divide-y">{data.rows.map(row => <li key={row.id} className="space-y-2 px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium">{row.title}</h2><Badge variant="secondary">{row.rating} out of 5</Badge></div>

@@ -10,34 +10,40 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { formatProviderAddress, postalCode } from "./provider-details";
 
 // shortcut: public map and geocoder for occasional use; configure dedicated providers for higher traffic.
 const tiles = import.meta.env.VITE_ADDRESS_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 const geocoder = (import.meta.env.VITE_ADDRESS_GEOCODER_URL || "https://photon.komoot.io").replace(/\/+$/, "");
-const text = z.string().trim().optional();
+const text = z.string().trim().nullish();
 const feature = z.object({
   geometry: z.object({ coordinates: z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]) }),
   properties: z.object({
     name: text, type: text, street: text, housenumber: text, locality: text, district: text,
-    city: text, state: text, postcode: text, country: text,
+    city: text, state: text, postcode: text, country: text, countrycode: text, osm_key: text,
   }),
 });
 
 function mapResult({ geometry, properties: place }: z.infer<typeof feature>) {
   const [lng, lat] = geometry.coordinates;
-  const isStreet = place.type === "house" || place.type === "street";
+  const street = place.street || (place.type === "street" ? place.name : undefined);
+  const city = place.city || (place.type === "city" ? place.name : undefined) || "";
+  const area = place.locality || place.district ||
+    ((place.type === "locality" || place.type === "district") && (!place.osm_key || place.osm_key === "place") ? place.name : undefined) || "";
+  const postcode = postalCode.safeParse(place.postcode).data;
   const address = {
-    address: [place.housenumber, place.street].filter(Boolean).join(" ") || (isStreet ? place.name ?? "" : ""),
-    area: (place.type === "locality" || place.type === "district" ? place.name : undefined) || place.locality || place.district || "",
-    city: place.city || (place.type === "city" ? place.name ?? "" : ""),
+    address: [place.housenumber, street].filter(Boolean).join(" ") || (place.osm_key === "building" ? place.name ?? "" : ""),
+    area: area.toLowerCase() === city.toLowerCase() ? "" : area,
+    city,
     state: place.state || (place.type === "state" ? place.name ?? "" : ""),
-    postalCode: postalCode.safeParse(place.postcode).data,
+    postalCode: place.countrycode === "IN" && !/^[1-9]\d{5}$/.test(postcode ?? "") ? undefined : postcode,
   };
   const label = [...new Set([
     place.name, address.address, address.area, address.city, address.state, address.postalCode, place.country,
   ].filter(Boolean))].join(", ");
-  return { lat, lng, label, address, zoom: isStreet ? 17 : 14 };
+  const precision = street && place.housenumber ? 3 : place.type === "street" && street ? 2 : street ? 1 : 0;
+  return { lat, lng, label, address, precision, zoom: street ? 17 : 14 };
 }
 
 type MapResult = ReturnType<typeof mapResult>;
@@ -56,7 +62,7 @@ export function MappedAddressInput({ id, label, defaultValue, postalField, disab
     <Input ref={field} id={id} name="address" defaultValue={defaultValue ?? ""} autoComplete="street-address" maxLength={400} required />
     <AddressPicker disabled={disabled} onSelect={address => {
       if (field.current) field.current.value = formatProviderAddress(address).slice(0, 400);
-      if (postalField?.current && address.postalCode) postalField.current.value = address.postalCode;
+      if (postalField?.current) postalField.current.value = address.postalCode ?? "";
     }} />
   </Field>;
 }
@@ -91,7 +97,7 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
   const [hasPin, setHasPin] = useState(false);
   const [selected, setSelected] = useState<MapResult>();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<MapResult[]>([]);
+  const [results, setResults] = useState<{ mode: "search" | "reverse"; addresses: MapResult[] }>();
   const [busy, setBusy] = useState<"search" | "reverse" | "locate">();
   const [message, setMessage] = useState("");
   const onMapClick = useEffectEvent((point: LatLngLiteral) => { void placePin(point); });
@@ -170,9 +176,13 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
   async function search() {
     const q = query.trim();
     if (!ready || q.length < 3 || busy) return;
-    setResults([]);
-    const matches = await lookup("search", { q, limit: "5" });
-    if (matches) setResults(matches);
+    setResults(undefined);
+    const zoom = map.current?.getZoom() ?? 0;
+    const center = zoom >= 12 ? map.current?.getCenter().wrap() : undefined;
+    const params: Record<string, string> = { q, limit: "5" };
+    if (center) Object.assign(params, { lat: String(center.lat), lon: String(center.lng), zoom: String(zoom) });
+    const matches = await lookup("search", params);
+    if (matches?.length) setResults({ mode: "search", addresses: matches });
   }
 
   async function placePin(point: LatLngLiteral, result?: MapResult) {
@@ -181,14 +191,17 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
     marker.current.setLatLng(point).addTo(map.current);
     setHasPin(true);
     setSelected(result);
-    setResults([]);
+    setResults(undefined);
     setMessage("");
     if (result) {
       cancelLookup();
       return;
     }
-    const matches = await lookup("reverse", { lat: String(point.lat), lon: String(point.lng), limit: "1" });
-    if (matches?.length) setSelected(matches[0]);
+    const matches = await lookup("reverse", { lat: String(point.lat), lon: String(point.lng), radius: "0.5", limit: "5" });
+    if (!matches?.length) return;
+    const addresses = matches.sort((a, b) => b.precision - a.precision);
+    setSelected(addresses[0]);
+    if (addresses.length > 1) setResults({ mode: "reverse", addresses });
   }
 
   function clearPin() {
@@ -197,6 +210,7 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
     marker.current?.remove();
     setHasPin(false);
     setSelected(undefined);
+    setResults(undefined);
     setMessage("");
   }
 
@@ -242,7 +256,7 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
         <FieldLabel htmlFor={`${id}-search`}>Search for a place</FieldLabel>
         <div className="flex gap-2">
           <Input id={`${id}-search`} type="search" placeholder="Area, city, or landmark" maxLength={160}
-            value={query} onChange={event => { setQuery(event.target.value); setResults([]); setMessage(""); }}
+            value={query} onChange={event => { setQuery(event.target.value); setResults(undefined); setMessage(""); }}
             disabled={!ready} readOnly={Boolean(busy)} onKeyDown={event => {
               if (event.key !== "Enter") return;
               event.preventDefault();
@@ -253,8 +267,8 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
           </Button>
         </div>
       </Field>
-      {results.length > 0 && <ul aria-label="Matching places" className="max-h-32 divide-y overflow-auto rounded-md border">
-        {results.map((result, index) => <li key={index}>
+      {results?.mode === "search" && <ul aria-label="Matching places" className="max-h-32 divide-y overflow-auto rounded-md border">
+        {results.addresses.map((result, index) => <li key={index}>
           <Button type="button" variant="ghost" className="h-auto min-h-8 w-full justify-start text-left wrap-anywhere whitespace-normal"
             disabled={Boolean(busy)} onClick={() => {
               const instance = map.current;
@@ -287,9 +301,16 @@ function AddressMap({ onSelect }: { onSelect: PickAddress }) {
           {mapError ? "The map could not load. Enter your address manually." : !ready ? "Loading map…" :
             busy === "locate" ? "Finding your device location…" : busy === "search" ? "Searching…" :
             busy === "reverse" ? "Looking up the address near the pin…" :
-            message || (selected ? "Check the address and add your house or flat number if needed." : "No pin selected.")}
+            message || (selected ? "Check the address and PIN. Fill in any missing details after adding it." : "No pin selected.")}
         </p>
       </div>
+      {results?.mode === "reverse" && <Field>
+        <FieldLabel htmlFor={`${id}-nearby`}>Addresses near the pin</FieldLabel>
+        <NativeSelect id={`${id}-nearby`} className="w-full [&>select]:h-10" value={results.addresses.findIndex(address => address === selected)}
+          onChange={event => setSelected(results.addresses[Number(event.target.value)])}>
+          {results.addresses.map((result, index) => <NativeSelectOption key={index} value={index}>{result.label}</NativeSelectOption>)}
+        </NativeSelect>
+      </Field>}
     </CardContent>
     <CardFooter className="shrink-0 justify-end">
       <Dialog.Close asChild>

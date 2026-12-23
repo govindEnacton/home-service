@@ -8,7 +8,7 @@ import { reviewCategory, reviewProvider, setAdminProviderAccess } from "./worksp
 
 type ReviewTarget = { providerId: string; serviceId?: string } | { categoryId: string };
 
-export function AdminReviewActions({ title, target }: { title: string; target: ReviewTarget }) {
+export function AdminReviewActions({ title, target, action }: { title: string; target: ReviewTarget; action?: "accept" | "reject" }) {
   const [rejecting, setRejecting] = useState(false);
   const reasonId = useId();
   function decide(decision: "approved" | "rejected", reason?: string) {
@@ -18,10 +18,10 @@ export function AdminReviewActions({ title, target }: { title: string; target: R
   }
 
   return <div className="flex flex-wrap items-start gap-2">
-    <ActionForm onAction={() => decide("approved")}>
-      {busy => <Button size="sm" className="min-h-9" disabled={busy}>Accept</Button>}
-    </ActionForm>
-    <Dialog open={rejecting} onOpenChange={setRejecting}>
+    {action !== "reject" && <ActionForm onAction={() => decide("approved")}>
+      {busy => <Button size="sm" className="min-h-9" disabled={busy}>{action === "accept" ? "Accept profile" : "Accept"}</Button>}
+    </ActionForm>}
+    {action !== "accept" && <Dialog open={rejecting} onOpenChange={setRejecting}>
       <DialogTrigger asChild><Button size="sm" variant="outline" className="min-h-9 text-destructive">Reject</Button></DialogTrigger>
       <DialogContent>
         <div className="space-y-1 pr-9">
@@ -44,7 +44,7 @@ export function AdminReviewActions({ title, target }: { title: string; target: R
           </>}
         </ActionForm>
       </DialogContent>
-    </Dialog>
+    </Dialog>}
   </div>;
 }
 
@@ -52,6 +52,7 @@ export function AdminAccessAction({ providerId, serviceId, name, disabled, descr
   providerId: string; serviceId?: string; name: string; disabled: boolean; description: string;
 }) {
   const [open, setOpen] = useState(false);
+  const reasonId = useId();
   const label = `${disabled ? "Enable" : "Disable"} ${serviceId ? "service" : "account"}`;
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button size="sm" variant="outline" className={disabled ? "min-h-9" : "min-h-9 text-destructive"}>{label}</Button></DialogTrigger>
@@ -61,11 +62,18 @@ export function AdminAccessAction({ providerId, serviceId, name, disabled, descr
         <DialogDescription className="text-sm text-muted-foreground">{description}</DialogDescription>
       </div>
       <ActionForm onSaved={() => setOpen(false)}
-        onAction={() => setAdminProviderAccess({ data: { providerId, serviceId, enabled: disabled } })}>
-        {busy => <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button variant={disabled ? "default" : "destructive"} disabled={busy}>{label}</Button>
-        </div>}
+        onAction={form => setAdminProviderAccess({ data: { providerId, serviceId, enabled: disabled, reason: formValue(form, "reason").trim() || undefined } })}>
+        {busy => <>
+          {!disabled && <Field>
+            <FieldLabel htmlFor={reasonId}>Reason for disabling</FieldLabel>
+            <Textarea id={reasonId} name="reason" maxLength={400} required disabled={busy} />
+            <p className="text-xs text-muted-foreground">Saved in the provider’s admin activity.</p>
+          </Field>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant={disabled ? "default" : "destructive"} disabled={busy}>{label}</Button>
+          </div>
+        </>}
       </ActionForm>
     </DialogContent>
   </Dialog>;

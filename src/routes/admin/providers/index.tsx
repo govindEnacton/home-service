@@ -56,7 +56,7 @@ function Providers() {
               <Button asChild variant="outline" size="sm" className="min-h-9">
                 <Link to="/admin/providers/$providerId" params={{ providerId: provider.id }}>View profile <ArrowUpRight aria-hidden="true" /></Link>
               </Button>
-              {provider.approval === "pending" && <AdminReviewActions title={name} target={{ providerId: provider.id }} />}
+              {provider.approval === "pending" && <AdminReviewActions title={name} target={{ providerId: provider.id }} action="reject" />}
             </CardFooter>
           </Card>
         </li>;

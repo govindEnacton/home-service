@@ -66,7 +66,10 @@ test("the address map picks the clicked point and lets providers clear or replac
   await page.context().grantPermissions(["geolocation"]);
   await page.context().setGeolocation({ latitude: 23.03, longitude: 72.56 });
   await page.route("https://tile.openstreetmap.org/**", route => route.fulfill({ status: 204 }));
-  await page.route("https://photon.komoot.io/reverse/**", route => route.fulfill({ json: mappedPlace("10", postalCode) }));
+  const [street] = mappedPlace("10", postalCode).features;
+  const landmark = { ...street, properties: { type: "locality", osm_key: "landuse", name: "Bus depot", city: "Nearby town", state: "Gujarat" } };
+  const otherStreet = { ...street, properties: { ...street.properties, housenumber: "12", district: null } };
+  await page.route("https://photon.komoot.io/reverse/**", route => route.fulfill({ json: { features: [landmark, street, otherStreet] } }));
 
   await signUpProvider(page, "Map Provider", `map-provider-${Date.now()}@example.test`);
   const setup = page.getByRole("dialog", { name: "Provider setup" });
@@ -95,7 +98,8 @@ test("the address map picks the clicked point and lets providers clear or replac
   expect(Number(point.get("lat"))).toBeGreaterThan(22.2);
   expect(Number(point.get("lon"))).toBeGreaterThan(79.2);
   await expect(map.locator(".leaflet-marker-icon")).toBeVisible();
-  await expect(picker.getByText(/10 Workshop Lane, Navrangpura/)).toBeVisible();
+  await expect(picker.getByRole("status")).toContainText("10 Workshop Lane, Navrangpura");
+  expect(point.get("radius")).toBe("0.5");
 
   const add = picker.getByRole("button", { name: "Add address" });
   await picker.getByRole("button", { name: "Clear pin" }).click();
@@ -112,6 +116,13 @@ test("the address map picks the clicked point and lets providers clear or replac
   await expect(picker).toHaveCount(0);
   await expect(setup.getByLabel("House number and street")).toHaveValue("10 Workshop Lane");
   await expect(setup.getByLabel("Area or locality")).toHaveValue("Navrangpura");
+  await openMap.click();
+  await lookupPin(() => picker.getByRole("button", { name: "Place pin" }).click());
+  await picker.getByLabel("Addresses near the pin").selectOption({ label: "12 Workshop Lane, Ahmedabad, Gujarat, 380001" });
+  await add.click();
+  await expect(setup.getByLabel("House number and street")).toHaveValue("12 Workshop Lane");
+  await expect(setup.getByLabel("Area or locality")).toHaveValue("");
+  await expect(setup.getByLabel("City", { exact: true })).toHaveValue("Ahmedabad");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });
 
@@ -244,7 +255,11 @@ test("a customer and provider book, start, and complete a visit with live update
 
   await signInAdmin(admin, request);
   const profileReview = (await adminQueue(admin, "Provider profiles")).getByRole("row").filter({ hasText: providerName });
-  await profileReview.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(profileReview.getByRole("button", { name: /Accept/ })).toHaveCount(0);
+  await profileReview.getByRole("link", { name: "View profile" }).click();
+  await admin.getByRole("button", { name: "Accept profile", exact: true }).click();
+  await expect(admin.getByRole("button", { name: "Accept profile", exact: true })).toHaveCount(0);
+  await adminQueue(admin, "Provider profiles");
   await expect(profileReview).toHaveCount(0);
   const offeringReview = (await adminQueue(admin, "Service offerings")).getByRole("row").filter({ hasText: providerName });
   await offeringReview.getByRole("button", { name: "Accept", exact: true }).click();
@@ -557,8 +572,9 @@ test("an open admin dashboard receives submissions and providers can resubmit re
   await expect(addressEditor.getByText("Profile saved.", { exact: true })).toBeVisible();
   await addressEditor.getByRole("button", { name: "Close" }).click();
   await expect(provider.getByText("2 Updated Provider Road", { exact: true })).toBeVisible();
+  await admin.getByRole("button", { name: "Accept profile", exact: true }).click();
+  await expect(admin.getByRole("button", { name: "Accept profile", exact: true })).toHaveCount(0);
   await adminQueue(admin, "Provider profiles");
-  await profile.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(profile).toHaveCount(0);
 
   const submitOffering = async () => {
