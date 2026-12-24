@@ -166,7 +166,7 @@ test("Tap repair prevents competing holds and paid cancellations, and refunds la
   }
 });
 
-test("A paid Tap repair visit advances through emailed arrival and completion codes", async ({ browser }, testInfo) => {
+test("A paid Tap repair visit advances through emailed arrival and completion codes", async ({ browser, request }, testInfo) => {
   test.setTimeout(75_000);
   const url = process.env.TEST_DATABASE_URL;
   if (!url || url === process.env.DATABASE_URL) throw new Error("Use an isolated test database.");
@@ -177,6 +177,7 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
   const mailbox = join(process.env.PLAYWRIGHT_MAILBOX!, encodeURIComponent(customerEmail));
   const provider = await browser.newPage();
   const customer = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const admin = await browser.newPage();
   const startsAt = new Date(Date.now() + 10 * 60_000);
   const endsAt = new Date(startsAt.getTime() + 60 * 60_000);
   const booking = randomUUID();
@@ -286,8 +287,9 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
 
     await expect(stars.first()).toBeEnabled();
     await stars.first().focus();
-    await stars.first().press("ArrowRight");
-    await expect(feedback.getByRole("radio", { name: "2 out of 5 stars" })).toBeChecked();
+    await customer.keyboard.down("ArrowRight");
+    try { await expect(feedback.getByRole("radio", { name: "2 out of 5 stars" })).toBeChecked(); }
+    finally { await customer.keyboard.up("ArrowRight"); }
     await expect(sendFeedback).toBeEnabled();
     await feedback.getByRole("button", { name: "Clear rating" }).click();
     await expect(sendFeedback).toBeDisabled();
@@ -299,7 +301,18 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     const [commentOnly] = await database`select rating, comment from service_feedback where request_id = ${requestId}`;
     expect(commentOnly).toEqual({ rating: null, comment: "The drip is fixed." });
     await provider.getByRole("link", { name: "Feedback", exact: true }).click();
-    await expect(provider.getByText("The drip is fixed.")).toBeVisible();
+    const providerReviews = provider.getByRole("list", { name: "Customer feedback" });
+    await expect(providerReviews.getByText("The drip is fixed.")).toBeVisible();
+    await expect(providerReviews.getByText(/out of 5|\/ 5/)).toHaveCount(0);
+    await provider.setViewportSize({ width: 390, height: 844 });
+    expect(await provider.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await provider.screenshot({ path: testInfo.outputPath("provider-feedback-mobile.png"), fullPage: true });
+
+    await signInAdmin(admin, request);
+    await admin.goto(`/admin/providers/${providerAccount.id}?tab=feedback`);
+    const adminReviews = admin.getByRole("list", { name: "Customer feedback" });
+    await expect(adminReviews.getByText("The drip is fixed.")).toBeVisible();
+    await expect(adminReviews.getByText(/out of 5|\/ 5/)).toHaveCount(0);
 
     await database`delete from service_feedback where request_id = ${requestId}`;
     await customer.reload();
@@ -310,6 +323,9 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await expect(customer.getByText("Your rating · 5 / 5")).toBeVisible();
     const [ratingOnly] = await database`select rating, comment from service_feedback where request_id = ${requestId}`;
     expect(ratingOnly).toEqual({ rating: 5, comment: null });
+    await admin.reload();
+    await expect(adminReviews.getByText("5 / 5", { exact: true })).toBeVisible();
+    await admin.screenshot({ path: testInfo.outputPath("admin-provider-feedback.png"), fullPage: true });
 
     await customer.getByRole("link", { name: "My bookings" }).click();
     await customer.getByRole("button", { name: /^Notifications/ }).click();
@@ -331,7 +347,7 @@ test("A paid Tap repair visit advances through emailed arrival and completion co
     await expect(customer).toHaveURL(/\/bookings\?status=completed$/);
     await expect(customer.getByRole("link", { name: "View booking" })).toHaveCount(1);
   } finally {
-    await Promise.all([customer.close(), provider.close()]);
+    await Promise.all([customer.close(), provider.close(), admin.close()]);
     await database.end({ timeout: 2 });
   }
 });
@@ -433,7 +449,22 @@ test("catalog packages match eligible providers and admins can manage provider a
     await admin.goto("/admin/payments");
     await expect(admin).toHaveURL(/\/admin\/login$/);
     await signInAdmin(admin, request);
-    await admin.screenshot({ path: testInfo.outputPath("admin-overview.png") });
+    await expect(admin.getByRole("heading", { name: "Booking status distribution" })).toBeVisible();
+    await expect(admin.getByRole("heading", { name: "Collections and refunds" })).toBeVisible();
+    const performance = admin.getByRole("table").filter({ has: admin.getByRole("columnheader", { name: "Confirmed", exact: true }) });
+    await expect(performance.getByRole("link", { name: "Cleaning provider 1" })).toBeVisible();
+    await admin.screenshot({ path: testInfo.outputPath("admin-overview.png"), fullPage: true });
+    const ranges = admin.getByRole("navigation", { name: "Overview date range" });
+    await ranges.getByRole("link", { name: "7 days", exact: true }).click();
+    await expect(ranges.getByRole("link", { name: "7 days", exact: true })).toHaveAttribute("data-variant", "default");
+    await admin.getByText("Custom date range", { exact: true }).click();
+    await admin.getByLabel("From", { exact: true }).fill("2000-01-01");
+    await admin.getByLabel("To", { exact: true }).fill("2000-01-01");
+    await admin.getByRole("button", { name: "Apply range" }).click();
+    await expect(admin.getByText("No booking requests in this date range.")).toBeVisible();
+    await expect(admin.getByText("No verified collections or processed refunds in this range.")).toBeVisible();
+    await ranges.getByRole("link", { name: "30 days", exact: true }).click();
+    await expect(performance.getByRole("link", { name: "Cleaning provider 1" })).toBeVisible();
     await admin.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Payments" }).click();
     await admin.getByLabel("Status", { exact: true }).selectOption("paid");
     await admin.getByRole("searchbox").fill(order);
@@ -454,7 +485,7 @@ test("catalog packages match eligible providers and admins can manage provider a
     await admin.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Overview" }).click();
     await expect(admin.getByRole("heading", { name: "Overview" })).toBeVisible();
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
-    await admin.screenshot({ path: testInfo.outputPath("admin-overview-mobile.png") });
+    await admin.screenshot({ path: testInfo.outputPath("admin-overview-mobile.png"), fullPage: true });
     await admin.getByRole("button", { name: "Toggle admin navigation" }).click();
     await admin.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Providers" }).click();
     await admin.getByRole("searchbox").fill(providerEmail);
@@ -508,14 +539,16 @@ test("catalog packages match eligible providers and admins can manage provider a
     await expect(provider.getByText(/Your provider account is disabled/)).toBeVisible();
     await sections.getByRole("link", { name: "Bookings" }).click();
     await expect(admin.getByRole("list", { name: "Provider bookings" }).getByText("Visit confirmed")).toBeVisible();
-    await sections.getByRole("link", { name: "Activity" }).click();
-    await expect(admin.getByText("Provider account disabled", { exact: true })).toBeVisible();
-    await expect(admin.getByText("Cleaning disabled", { exact: true })).toBeVisible();
-    await expect(admin.getByText("Service documents need an update.", { exact: true })).toBeVisible();
-    await expect(admin.getByText("Account verification is overdue.", { exact: true })).toBeVisible();
+    const disabledEvents = await database`select service_name, reason from provider_access_event where provider_id = ${account.id} and not enabled`;
+    expect(Array.from(disabledEvents)).toEqual(expect.arrayContaining([
+      { service_name: "Cleaning", reason: "Service documents need an update." },
+      { service_name: null, reason: "Account verification is overdue." },
+    ]));
     await admin.getByRole("button", { name: "Enable account" }).click();
     await admin.getByRole("dialog").getByRole("button", { name: "Enable account" }).click();
-    await expect(admin.getByText("Provider account enabled", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(admin.getByRole("button", { name: "Disable account" })).toBeVisible({ timeout: 15_000 });
+    const [enabledEvent] = await database`select enabled from provider_access_event where provider_id = ${account.id} and service_name is null order by created_at desc limit 1`;
+    expect(enabledEvent).toEqual({ enabled: true });
     await provider.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(provider).toHaveURL(/\/provider\/overview$/);
   } finally {

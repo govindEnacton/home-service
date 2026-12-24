@@ -8,7 +8,7 @@ import type { BookingGroup } from "./provider-pages";
 import { notify, reserveSlot } from "./workflow.server";
 import { visitCodeLifetime, visitCodeResendDelay } from "./visit-code-timing";
 
-const searchMs = 5 * 60_000;
+export const bookingSearchWindowMs = 5 * 60_000;
 const checkoutMs = 10 * 60_000;
 const windowMs = 14 * 24 * 60 * 60_000;
 
@@ -24,7 +24,7 @@ function openings(database: Pick<typeof db, "select">, serviceId: string, minute
       eq(serviceProvider.approval, "approved"), eq(providerService.approval, "approved"), eq(providerService.active, true),
       isNull(providerService.disabledByAdminAt), isNull(user.providerDisabledAt),
       eq(providerAvailability.status, "available"),
-      gt(providerAvailability.startsAt, new Date(now.getTime() + (providerId ? 0 : searchMs + checkoutMs))),
+      gt(providerAvailability.startsAt, new Date(now.getTime() + (providerId ? 0 : bookingSearchWindowMs + checkoutMs))),
       lte(providerAvailability.startsAt, new Date(now.getTime() + windowMs)),
       sql`${providerAvailability.endsAt} >= ${providerAvailability.startsAt} + make_interval(mins => ${minutes})`,
       startsAt ? eq(providerAvailability.startsAt, startsAt) : undefined,
@@ -64,7 +64,7 @@ export async function createPackageBooking(customerId: string, input: {
     await transaction.insert(slotBooking).values({
       id: input.id, customerId, serviceId: selected.serviceId, packageSlug: selected.slug,
       quotedAmount: selected.testAmount, durationMinutes: selected.minutes, address: input.address, postalCode: input.pin, startsAt,
-      responseDeadline: new Date(now.getTime() + searchMs),
+      responseDeadline: new Date(now.getTime() + bookingSearchWindowMs),
     });
     await transaction.insert(slotBookingOffer).values(candidates.map(({ providerId }) => ({ bookingId: input.id, providerId })));
     for (const { providerId } of candidates) await notify(transaction, providerId, `New ${selected.name} offer in Incoming requests.`);

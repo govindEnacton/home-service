@@ -1,8 +1,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { packageBookingStatus } from "./slot-booking.server";
-import { adminApprovalSearch, adminBookingSearch, adminPaymentSearch, adminProviderProfileSearch, adminProviderSearch } from "./admin-pages";
+import { bookingSearchWindowMs, packageBookingStatus } from "./slot-booking.server";
+import { adminApprovalSearch, adminBookingSearch, adminPaymentSearch, adminProviderProfileSearch, adminProviderSearch, resolveAdminOverviewDates, type AdminOverviewSearch } from "./admin-pages";
 
 const pageSize = 10;
 const today = sql`date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata'`;
@@ -67,7 +67,8 @@ const bookingRows = sql`
   select slot_booking.id, package.name as title, customer.name as customer, provider.name as provider, r.provider_id as "providerId",
     ${packageBookingStatus} as status, slot_booking.postal_code as pin, ${iso(sql`slot_booking.starts_at`)} as "visitAt",
     coalesce(p.amount, slot_booking.quoted_amount) as amount, p.status::text as payment, 'package' as kind,
-    slot_booking.response_deadline as sort_at, visit.confirmed_at is not null and visit.released_at is null
+    slot_booking.response_deadline as sort_at, slot_booking.response_deadline - ${bookingSearchWindowMs} * interval '1 millisecond' as requested_at,
+    visit.confirmed_at is not null and visit.released_at is null
       and slot_booking.cancelled_at is null and slot_booking.starts_at >= ${today} and slot_booking.starts_at < ${today} + interval '1 day' as visit_today
   from slot_booking
   join service_package package on package.slug = slot_booking.package_slug
@@ -79,7 +80,7 @@ const bookingRows = sql`
   left join booking_payment p on p.booking_id = slot_booking.id
   union all
   select r.id, s.name, customer.name, provider.name, r.provider_id, r.status::text, r.postal_code, ${iso(sql`v.starts_at`)},
-    null::integer, null::text, 'direct', r.created_at, v.confirmed_at is not null and v.released_at is null
+    null::integer, null::text, 'direct', r.created_at, r.created_at, v.confirmed_at is not null and v.released_at is null
       and v.starts_at >= ${today} and v.starts_at < ${today} + interval '1 day'
   from service_request r join service s on s.id = r.service_id
   join "user" customer on customer.id = r.customer_id join "user" provider on provider.id = r.provider_id
@@ -149,15 +150,89 @@ export async function readAdminPayments(search: z.infer<typeof adminPaymentSearc
   return { ...list, details: details?.payment ? details : null };
 }
 
-export async function readAdminOverview() {
-  const [[summary], recent] = await Promise.all([
-    db.execute<{ visitsToday: number; refundsPending: number; paymentsReview: number }>(sql`select
+type OverviewTotals = { requests: number; completed: number; customers: number; collections: number; refunds: number };
+type DailyTotals = OverviewTotals & { date: string };
+type ProviderPerformance = {
+  id: string; name: string; confirmed: number; completed: number; endedEarly: number; reviews: number;
+  ratings: number; average: number | null; position: number; ratingPosition: number; total: number;
+};
+const minimumRatings = 3;
+const performanceLimit = 20;
+const topRatedLimit = 8;
+const emptyTotals: OverviewTotals = { requests: 0, completed: 0, customers: 0, collections: 0, refunds: 0 };
+
+export async function readAdminOverview(search: AdminOverviewSearch) {
+  const dates = resolveAdminOverviewDates(search);
+  const inRange = (timestamp: SQL) => sql`${timestamp} >= (${dates.from}::date::timestamp at time zone 'Asia/Kolkata')
+    and ${timestamp} < ((${dates.to}::date + 1)::timestamp at time zone 'Asia/Kolkata')`;
+  const inRangeOrToday = (timestamp: SQL) => sql`((${inRange(timestamp)}) or (${timestamp} >= ${today} and ${timestamp} < ${today} + interval '1 day'))`;
+  const captured = sql`p.payment_id is not null and p.status in ('paid', 'refund_pending', 'refunded')`;
+
+  const [[summary], recent, events, statuses, categoryCharges, performance] = await Promise.all([
+    db.execute<{ visitsToday: number; refundsPending: number; paymentsReview: number; activeProviders: number }>(sql`select
       (select count(*)::int from (${bookingRows}) b where visit_today) as "visitsToday",
       (select count(*)::int from booking_payment where status = 'refund_pending') as "refundsPending",
-      (select count(*)::int from booking_payment where status = 'review') as "paymentsReview"`),
+      (select count(*)::int from booking_payment where status = 'review') as "paymentsReview",
+      (select count(*)::int from service_provider p join "user" u on u.id = p.user_id
+        where p.approval = 'approved' and u.provider_disabled_at is null) as "activeProviders"`),
     db.execute<BookingRow>(sql`select * from (${bookingRows}) b order by sort_at desc, id limit 5`),
+    db.execute<DailyTotals>(sql`with events as (
+      select requested_at as happened_at, 'requests' as kind, 1 as amount from (${bookingRows}) b where ${inRangeOrToday(sql`requested_at`)}
+      union all select completed_at, 'completed', 1 from service_request where ${inRangeOrToday(sql`completed_at`)}
+      union all select created_at, 'customers', 1 from "user" where role = 'customer' and ${inRangeOrToday(sql`created_at`)}
+      union all select p.created_at, 'collections', p.amount from booking_payment p where ${captured} and ${inRangeOrToday(sql`p.created_at`)}
+      union all select p.created_at, 'refunds', p.amount from booking_payment p where p.status = 'refunded' and ${inRangeOrToday(sql`p.created_at`)}
+    ) select to_char(happened_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as date,
+      count(*) filter (where kind = 'requests')::int as requests,
+      count(*) filter (where kind = 'completed')::int as completed,
+      count(*) filter (where kind = 'customers')::int as customers,
+      coalesce(sum(amount) filter (where kind = 'collections'), 0)::float8 as collections,
+      coalesce(sum(amount) filter (where kind = 'refunds'), 0)::float8 as refunds
+    from events group by 1`),
+    db.execute<{ status: string; total: number }>(sql`select status, count(*)::int as total
+      from (${bookingRows}) b where ${inRange(sql`requested_at`)} group by status order by total desc, status`),
+    db.execute<{ name: string; amount: number }>(sql`select s.name, sum(p.amount)::float8 as amount from booking_payment p
+      join slot_booking b on b.id = p.booking_id join service s on s.id = b.service_id
+      where ${captured} and ${inRange(sql`p.created_at`)} group by s.id, s.name order by amount desc, s.name`),
+    db.execute<ProviderPerformance>(sql`with activity as (
+      select provider_id, request_id, 'confirmed' as kind, null::smallint as rating from visit where ${inRange(sql`confirmed_at`)}
+      union all select provider_id, id, 'completed', null from service_request where ${inRange(sql`completed_at`)}
+      union all select provider_id, id, 'ended_early', null from service_request where status = 'ended_early' and ${inRange(sql`closed_at`)}
+      union all select r.provider_id, f.request_id, 'feedback', f.rating from service_feedback f
+        join service_request r on r.id = f.request_id where ${inRange(sql`f.created_at`)}
+    ), totals as (
+      select distinct_provider.id, coalesce(nullif(btrim(distinct_provider.name), ''), 'Unnamed provider') as name,
+        count(distinct request_id) filter (where kind = 'confirmed')::int as confirmed,
+        count(*) filter (where kind = 'completed')::int as completed,
+        count(*) filter (where kind = 'ended_early')::int as "endedEarly",
+        count(*) filter (where kind = 'feedback')::int as reviews,
+        count(rating)::int as ratings, round(avg(rating), 2)::float8 as average
+      from activity join "user" distinct_provider on distinct_provider.id = activity.provider_id group by distinct_provider.id
+    ), ranked as (
+      select *, row_number() over (order by completed desc, confirmed desc, lower(name), id)::int as position,
+        row_number() over (order by (case when ratings >= ${minimumRatings} then average end) desc nulls last,
+          ratings desc, lower(name), id)::int as "ratingPosition",
+        count(*) over ()::int as total from totals
+    ) select * from ranked where position <= ${performanceLimit} or (ratings >= ${minimumRatings} and "ratingPosition" <= ${topRatedLimit}) order by position`),
   ]);
-  return { summary, recent: Array.from(recent) };
+
+  const eventsByDate = new Map(events.map(event => [event.date, event]));
+  const daily: DailyTotals[] = [];
+  for (let time = Date.parse(dates.from); time <= Date.parse(dates.to); time += 86_400_000) {
+    const date = new Date(time).toISOString().slice(0, 10);
+    daily.push(eventsByDate.get(date) ?? { date, ...emptyTotals });
+  }
+  const totals = daily.reduce((result, day) => ({
+    requests: result.requests + day.requests, completed: result.completed + day.completed,
+    customers: result.customers + day.customers, collections: result.collections + day.collections, refunds: result.refunds + day.refunds,
+  }), emptyTotals);
+  return {
+    dates, summary, totals, daily, todayTotals: eventsByDate.get(dates.today) ?? emptyTotals, asOf: new Date().toISOString(),
+    statuses: Array.from(statuses), categoryCharges: Array.from(categoryCharges), recent: Array.from(recent),
+    performance: performance.filter(row => row.position <= performanceLimit), performanceTotal: performance[0]?.total ?? 0,
+    topRated: performance.filter(row => row.ratings >= minimumRatings && row.ratingPosition <= topRatedLimit).sort((a, b) => a.ratingPosition - b.ratingPosition),
+    minimumRatings,
+  };
 }
 
 type ProviderCard = {
@@ -190,7 +265,7 @@ type Offering = {
   disabled: boolean; reason: string | null;
 };
 type Suggestion = { id: string; name: string; approval: Offering["approval"]; reason: string | null };
-type Feedback = { id: string; title: string; rating: number | null; comment: string | null; createdAt: string };
+type Feedback = { id: string; title: string; customerName: string; rating: number | null; comment: string | null; createdAt: string };
 
 export async function readAdminProvider(id: string, search: z.infer<typeof adminProviderProfileSearch>) {
   const [provider] = await db.execute<ProviderDetails>(sql`select b.*, u.email_verified as "emailVerified",
@@ -217,8 +292,9 @@ export async function readAdminProvider(id: string, search: z.infer<typeof admin
         select * from (${bookingRows}) b where "providerId" = ${id}`, sql`sort_at desc, id`, search.page) };
     case "feedback":
       return { provider, tab: "feedback" as const, ...await pageOf<Feedback>(sql`
-        select f.request_id as id, coalesce(p.name, s.name) as title, f.rating, f.comment, ${iso(sql`f.created_at`)} as "createdAt"
+        select f.request_id as id, coalesce(p.name, s.name) as title, customer.name as "customerName", f.rating, f.comment, ${iso(sql`f.created_at`)} as "createdAt"
         from service_feedback f join service_request r on r.id = f.request_id join service s on s.id = r.service_id
+        join "user" customer on customer.id = f.customer_id
         left join slot_booking b on b.request_id = r.id left join service_package p on p.slug = b.package_slug
         where r.provider_id = ${id}`, sql`"createdAt" desc, id`, search.page) };
     default:

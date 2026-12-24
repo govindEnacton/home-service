@@ -9,6 +9,7 @@ import { adminProviderProfileSearch, providerAdminTabs } from "../../../admin-pa
 import { AdminAccessAction, AdminReviewActions } from "../../../admin-provider-actions";
 import { AdminEmpty, AdminList, AdminPagination, AdminStatus } from "../../../admin-ui";
 import { formatTime } from "../../../request-list";
+import { ServiceFeedbackList } from "../../../service-feedback-list";
 import { getAdminProvider } from "../../../workspace.functions";
 
 export const Route = createFileRoute("/admin/providers/$providerId")({
@@ -141,10 +142,6 @@ function ProfileSection({ data }: { data: Profile }) {
           </Button></div>
       </li>)}</ul> : <AdminEmpty title="No bookings" description="Assigned bookings will appear here." />}</AdminList>;
     case "feedback":
-      return <AdminList>{data.rows.length ? <ul aria-label="Customer feedback" className="divide-y">{data.rows.map(row => <li key={row.id} className="space-y-2 px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-medium">{row.title}</h2>{row.rating !== null && <Badge variant="secondary">{row.rating} out of 5</Badge>}</div>
-        {row.comment && <p className="wrap-anywhere text-sm">{row.comment}</p>}
-        <p className="text-xs text-muted-foreground">{formatTime(row.createdAt)}</p>
-      </li>)}</ul> : <AdminEmpty title="No feedback" description="Customer ratings and comments for completed visits will appear here." />}</AdminList>;
+      return <ServiceFeedbackList emptyTitle="No feedback" reviews={data.rows} />;
   }
 }

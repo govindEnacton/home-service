@@ -12,7 +12,7 @@ import { bookingGroups, providerPages, type BookingGroup, type ProviderPage } fr
 import { changeRequest, issueStartCode, notify, notifyAdmin } from "./workflow.server";
 import { pinPattern, pilotPins, serviceSlugPattern } from "./storefront-catalog";
 import { findPackageSlots, listCustomerBookings, listIncomingOfferDeadlines, listProviderSlotOffers } from "./slot-booking.server";
-import { adminApprovalSearch, adminBookingSearch, adminPaymentSearch, adminProviderProfileSearch, adminProviderSearch } from "./admin-pages";
+import { adminApprovalSearch, adminBookingSearch, adminOverviewSearch, adminPaymentSearch, adminProviderProfileSearch, adminProviderSearch } from "./admin-pages";
 import { readAdminBookings, readAdminOverview, readAdminPayments, readAdminProvider, readAdminProviders, readAdminReviews } from "./admin-workspace.server";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -180,10 +180,10 @@ export const getAdminHeader = createServerFn({ method: "GET" }).handler(async ()
   return { name: account.name, inbox, queues };
 });
 
-export const getAdminOverview = createServerFn({ method: "GET" }).handler(async () => {
+export const getAdminOverview = createServerFn({ method: "GET" }).validator(adminOverviewSearch).handler(async ({ data }) => {
   setResponseHeader("Cache-Control", "private, no-store");
   await requireUser("admin");
-  return readAdminOverview();
+  return readAdminOverview(data);
 });
 
 export const getAdminReviews = createServerFn({ method: "GET" }).validator(adminApprovalSearch).handler(async ({ data }) => {

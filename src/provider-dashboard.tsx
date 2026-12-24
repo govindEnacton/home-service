@@ -17,6 +17,7 @@ import { ActionForm, formValue } from "./action-form";
 import { CodeSendButton } from "./code-send-button";
 import { respondToBookingOffer, sendServiceVisitCode, verifyServiceVisitCode } from "./slot-booking.functions";
 import { visitCodeResendDelay } from "./visit-code-timing";
+import { ServiceFeedbackList } from "./service-feedback-list";
 
 const pages = [
   { label: "Overview", view: "overview", icon: LayoutDashboard },
@@ -196,20 +197,15 @@ function ProviderOverview({ workspace, incomingCount }: { workspace: ProviderWor
 }
 
 function ProviderFeedback({ feedback }: { feedback: ProviderWorkspace["feedback"] }) {
-  return <Card>
-    <CardContent>
-      {feedback.length ? <ul className="divide-y">{feedback.map(review => <li key={review.requestId} className="space-y-2 py-3 first:pt-0 last:pb-0">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="wrap-anywhere font-semibold">{review.serviceName}</h2>
-            <p className="wrap-anywhere text-muted-foreground">{review.customerName} · <time dateTime={review.createdAt.toISOString()}>{formatTime(review.createdAt)}</time></p>
-          </div>
-          {review.rating !== null && <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-sm font-medium tabular-nums">
-            <Star className="size-4" aria-hidden="true" />{review.rating} / 5
-          </span>}
-        </div>
-        {review.comment && <p className="wrap-anywhere whitespace-pre-wrap">{review.comment}</p>}
-      </li>)}</ul> : <p className="text-muted-foreground">No feedback yet. Customer ratings and comments for completed services will appear here.</p>}
-    </CardContent>
-  </Card>;
+  const ratings = feedback.flatMap(review => review.rating === null ? [] : [review.rating]);
+  const average = ratings.length ? ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length : undefined;
+  return <>
+    {feedback.length > 0 && <dl className="flex flex-wrap gap-x-8 gap-y-2 rounded-xl border bg-muted/35 px-4 py-3">
+      <div><dt className="text-sm text-muted-foreground">Customer reviews</dt><dd className="text-lg font-semibold tabular-nums">{feedback.length}</dd></div>
+      {average !== undefined && <div><dt className="text-sm text-muted-foreground">Average rating</dt>
+        <dd className="text-lg font-semibold tabular-nums">{average.toFixed(1)} <span className="text-sm font-normal text-muted-foreground">out of 5</span></dd>
+      </div>}
+    </dl>}
+    <ServiceFeedbackList emptyTitle="No feedback yet." reviews={feedback.map(entry => ({ ...entry, id: entry.requestId, title: entry.serviceName }))} />
+  </>;
 }
